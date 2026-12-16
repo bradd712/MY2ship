@@ -30,13 +30,20 @@ void DrawMap(const Session& s, float cell) {
         }
     }
     for (const auto& l : s.dungeon.layout.links) {
-        if (known[l.a] && known[l.b]) {
+        if (known[l.a] && known[l.b] && l.gate != GateKind::Secret) {
             draw->AddLine(centre(s.dungeon.layout.rooms[l.a]), centre(s.dungeon.layout.rooms[l.b]),
                           IM_COL32(150, 150, 150, 255), 3.0f);
         }
     }
     for (size_t i = 0; i < s.rooms.size(); i++) {
-        if (!known[i]) {
+        // A secret stays off the map until its wall is broken
+        bool hidden = s.dungeon.layout.rooms[i].kind == RoomKind::Secret;
+        for (size_t g = 0; g < s.gatesOpen.size(); g++) {
+            if (s.dungeon.geometry.mesh.gates[g].kind == GateKind::Secret && s.gatesOpen[g]) {
+                hidden = false;
+            }
+        }
+        if (!known[i] || hidden) {
             continue;
         }
         const Roguelite::Room& r = s.dungeon.layout.rooms[i];
@@ -52,6 +59,8 @@ void DrawMap(const Session& s, float cell) {
                             : r.kind == RoomKind::Treasure ? "T"
                             : r.kind == RoomKind::Secret   ? "?"
                             : r.kind == RoomKind::Rest     ? "+"
+                            : r.kind == RoomKind::Shop     ? "$"
+                            : r.kind == RoomKind::Deal     ? "!"
                             : r.kind == RoomKind::Entrance ? "S"
                                                            : "";
         draw->AddText(ImVec2(c.x - 4, c.y - 7), IM_COL32_WHITE, label);
@@ -149,6 +158,19 @@ void HudWindow::Draw() {
         DrawMap(s, 26.0f);
     }
     ImGui::End();
+
+    if (!s.prompt.empty()) {
+        ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x + view->WorkSize.x / 2, view->WorkPos.y + view->WorkSize.y * 0.72f),
+                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowBgAlpha(0.75f);
+        if (ImGui::Begin("##RoguelitePrompt", nullptr,
+                         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                             ImGuiWindowFlags_NoFocusOnAppearing)) {
+            ImGui::TextUnformatted(s.prompt.c_str());
+        }
+        ImGui::End();
+    }
 }
 
 } // namespace Roguelite

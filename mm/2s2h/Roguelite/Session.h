@@ -3,6 +3,7 @@
 #include "core/Dungeon.h"
 #include "core/Progression.h"
 #include <set>
+#include <string>
 #include <vector>
 
 struct Actor;
@@ -11,6 +12,10 @@ namespace Roguelite {
 
 enum class RoomState { Unvisited, Fighting, Cleared };
 
+struct Vec3 {
+    float x, y, z;
+};
+
 struct Session {
     bool active = false;
     Dungeon dungeon;
@@ -18,6 +23,10 @@ struct Session {
     std::vector<RoomState> rooms;
     std::set<Actor*> enemies; // alive enemies of the room being fought
     std::vector<bool> gatesOpen;
+    std::vector<std::vector<bool>> offerTaken;   // [room][offer]
+    std::vector<std::vector<Upgrade>> offerItem; // what an Item offer sells
+    std::vector<Vec3> pendingKills;
+    std::string prompt; // shown while standing on a pad
     int fightingRoom = -1;
     int frames = 0;
     int day = 0;

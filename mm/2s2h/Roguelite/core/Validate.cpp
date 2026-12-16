@@ -39,7 +39,7 @@ std::vector<std::pair<int, int>> GateEdges(const Dungeon& d, int gate) {
     const Mesh& m = d.geometry.mesh;
     const int origin = TileWorld(0);
     for (const auto& tri : m.triangles) {
-        if (tri.gate != gate) {
+        if (tri.gate != gate || !tri.solid) {
             continue;
         }
         const Vertex &a = m.vertices[tri.v[0]], &b = m.vertices[tri.v[1]];
@@ -80,9 +80,13 @@ std::string Validate(const Dungeon& d) {
     }
 
     std::vector<std::pair<int, int>> keyEdges, secretEdges;
-    for (size_t g = 0; g < d.geometry.mesh.gateLinks.size(); g++) {
+    for (size_t g = 0; g < d.geometry.mesh.gates.size(); g++) {
+        GateKind kind = d.geometry.mesh.gates[g].kind;
+        if (kind == GateKind::Door) {
+            continue; // only raised during a fight, lowered again when it ends
+        }
         auto edges = GateEdges(d, static_cast<int>(g));
-        auto& into = l.links[d.geometry.mesh.gateLinks[g]].gate == GateKind::Key ? keyEdges : secretEdges;
+        auto& into = kind == GateKind::Key ? keyEdges : secretEdges;
         into.insert(into.end(), edges.begin(), edges.end());
     }
     std::vector<std::pair<int, int>> all = keyEdges;

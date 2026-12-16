@@ -1,4 +1,19 @@
-# Majora's Mask Roguelite: prototype 1
+# Majora's Mask Roguelite: prototype 2
+
+## Design guide
+The Binding of Isaac is the reference for how a run should feel. Keep to this when adding features.
+No Isaac code or assets are used.
+
+| Principle | How it works here |
+|---|---|
+| Doors shut until the room is cleared | Red gates rise on every doorway during a fight |
+| Items change how you play | Explosive kills and mask-linked effects, not only stat boosts |
+| Shops give rupees a purpose | `$` room: potion, one upgrade, bombs |
+| Risk rooms trade health for power | `!` room: Great Fairy and Happy Mask Salesman each take a heart container |
+| Secrets reward curiosity | A cracked wall that any explosion brings down |
+| Boss sits far from the start | End of the main path |
+
+Zelda fights are slower than Isaac's, so prefer fewer, better rooms over more of them.
 
 Built on 2Ship2Harkinian commit `99a989d7a`, branch `roguelite`.
 
@@ -7,7 +22,7 @@ Built on 2Ship2Harkinian commit `99a989d7a`, branch `roguelite`.
 |---|---|
 | Full game build (Linux, GCC, Release) | Builds and links |
 | Generator tests, 5,000 seeds x 2 regions | Completable, deterministic, gates hold, 0 failures |
-| Game's own collision code vs generated geometry, 200 seeds x 2 regions | 1,171,500 probes, 0 failures |
+| Game's own collision code vs generated geometry, 200 seeds x 2 regions, including doors raised and lowered repeatedly | 1,425,980 probes, 0 failures |
 | Actually playing it | **Not done.** It needs assets from your ROM |
 | Windows and macOS builds | Not done |
 
@@ -22,7 +37,7 @@ Get the code and apply the patch (same on every OS):
     cd 2ship2harkinian
     git checkout -b roguelite 99a989d7a
     git submodule update --init
-    git am --keep-cr /path/to/mm-roguelite-prototype1.patch
+    git am --keep-cr /path/to/mm-roguelite-prototype2.patch
 
 **Windows:** install Visual Studio 2022 (Desktop development with C++, v143 tools, a Windows SDK), Git,
 Python 3 and CMake. Then in PowerShell:
@@ -43,11 +58,13 @@ Run the built game, point it at your ROM when asked (this creates `mm.o2r`).
 1. Use a **new, separate, non-randomizer save** and back up your real saves. Get to South Clock Town as human Link.
 2. Press **F1**, then Enhancements > Roguelite.
 3. Pick a region and seed (0 = random), press **Set out**, close the menu.
-4. Entering a room spawns its monsters. Kill them all to get that room's reward.
+4. Entering a fight room spawns its monsters and shuts the doors. Kill them all to reopen.
    - `K` room: boss key, which opens the gold gate.
    - `T` room: a random temporary upgrade.
    - `+` room: healing.
-   - `?` room: Time Shards. It opens when all combat, key and treasure rooms are cleared.
+   - `$` room: stand on a gold floor pad and press A, standing still, to buy.
+   - `!` room: same pads, paid with a heart container.
+   - Secret vault: not on the map. Look for a cracked wall and blow it open (buy bombs in the shop).
    - `B` room: miniboss. Beating it pays Time Shards and returns you to town.
 5. Spend Time Shards on the same menu page. They are stored in `roguelite.json` in the game's folder.
 
@@ -59,13 +76,15 @@ run items never stick. Saving is blocked during a run. **Quitting mid-run loses 
 - Seeded layouts: critical path, branches, key gate, secret vault; 10 different room counts.
 - Real generated geometry and collision: varied room shapes, corridors, ramps, elevation.
 - Woodfall (poison pools, Deku Link is immune) and Snowhead (ice floors, taller climbs).
-- Upgrades: Razor Edge, Bunny's Favor, Heart Container, Fairy's Blessing, Bow, Bombs, Stone Skin, Cursed Heart.
+- Upgrades: Razor Edge, Bunny's Favor, Heart Container, Fairy's Blessing, Bow, Bombs, Stone Skin, Cursed Heart,
+  Volatile Strikes (kills explode), Goron's Fury, Deku Bloom, Zora Tide (each needs that mask).
+- Deal-only: Great Fairy's Kiss (kills heal), Fierce Deity's Echo (stronger as Link).
 - Permanent unlocks: Deku/Goron/Zora masks (on C buttons, swap freely), hearts, bow, bombs, fairy.
 - Three "days" of six minutes each that add enemies to unvisited rooms. They never end a run.
 
 ## Not in it yet
-Songs, regular mask perks, mask synergies, shops, real puzzles (only key and clear-the-room), region
-bosses (minibosses stand in), Great Bay, Stone Tower, textures and decoration (surfaces are flat coloured),
+Songs, regular mask perks, real puzzles (only key and clear-the-room), region
+bosses (minibosses stand in), Great Fairy and Salesman character models (their offers are floor pads), Great Bay, Stone Tower, textures and decoration (surfaces are flat coloured),
 a Clock Town that visibly grows.
 
 ## First things to check in game
@@ -73,9 +92,12 @@ Report what you see for each; these are where problems are most likely.
 1. Does the dungeon appear, and do you stand on the floor?
 2. Camera in corridors and against walls.
 3. Each enemy type spawns, fights, dies, and the room then counts as cleared.
-4. Gold gate disappears after the key room.
+4. Gold gate disappears after the key room; red doors rise and fall around fights.
+   Note whether any monster gets past a door.
 5. Dying returns you to Clock Town with your old inventory.
 6. Transformation masks work inside the dungeon.
+7. Buying from a pad, and bombing the cracked wall.
+8. With Volatile Strikes, explosions do not hurt Link.
 
 ## How it fits together
 `mm/2s2h/Roguelite/core/` has no game headers: `Layout`, `Geometry`, `Content` (enemies and rewards),

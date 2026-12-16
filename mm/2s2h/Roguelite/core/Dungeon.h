@@ -8,8 +8,9 @@
 namespace Roguelite {
 
 enum class Region { Woodfall, Snowhead };
-enum class RoomKind { Entrance, Combat, Key, Treasure, Rest, Secret, Boss };
-enum class GateKind { None, Key, Secret };
+enum class RoomKind { Entrance, Combat, Key, Treasure, Rest, Secret, Boss, Shop, Deal };
+// Key: boss gate. Secret: cracked wall, opened by an explosion. Door: rises to lock a fight in.
+enum class GateKind { None, Key, Secret, Door };
 
 constexpr int kGridSize = 5;      // macro cells per side
 constexpr int kCellTiles = 11;    // tiles per macro cell
@@ -56,13 +57,21 @@ struct Triangle {
     int v[3];
     bool floor = false;
     TileType type = TileType::Floor;
-    int gate = -1; // index into Mesh::gateLinks, or -1
+    int gate = -1;     // index into Mesh::gates, or -1
+    bool solid = true; // false: drawn only (cracks)
+};
+
+struct Gate {
+    int link = 0;
+    GateKind kind = GateKind::Key;
+    int room = -1;      // for doors, the room it locks
+    int x = 0, y = 0, z = 0; // centre of its base
 };
 
 struct Mesh {
     std::vector<Vertex> vertices;
     std::vector<Triangle> triangles;
-    std::vector<int> gateLinks; // link index per gate
+    std::vector<Gate> gates;
 };
 
 struct Geometry {
@@ -86,7 +95,18 @@ struct EnemySpawn {
 
 enum class Reward { None, Upgrade, Heal, Rupees, TimeShards, Victory };
 
+enum class OfferKind { Heal, Bombs, Item, FairyDeal, SalesmanDeal };
+
+// Something on a floor pad that the player can pay for
+struct Offer {
+    OfferKind kind;
+    int price;      // rupees
+    int heartPrice; // heart containers
+    int tx, tz;     // pad tile
+};
+
 struct RoomContent {
+    std::vector<Offer> offers;
     std::vector<EnemySpawn> enemies;
     Reward reward = Reward::None;
     int amount = 0;
@@ -108,6 +128,9 @@ inline int CentreTile(int g) {
 inline int TileWorld(int t) {
     return (t * kTileUnits) - (kMapTiles * kTileUnits) / 2;
 }
+
+// The floor pads of a shop or deal room (tiles and prices)
+std::vector<Offer> OffersFor(const Room& room);
 
 Layout GenerateLayout(uint32_t seed, Region region);
 Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region);

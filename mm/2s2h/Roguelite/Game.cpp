@@ -18,6 +18,7 @@ extern "C" {
 #include "global.h"
 #include "functions.h"
 #include "variables.h"
+#include "overlays/actors/ovl_En_Bom/z_en_bom.h"
 #include "overlays/actors/ovl_En_Firefly/z_en_firefly.h"
 #include "overlays/actors/ovl_En_Ik/z_en_ik.h"
 #include "overlays/actors/ovl_En_Slime/z_en_slime.h"
@@ -52,6 +53,9 @@ struct Requests {
 
 int hazardTimer = 0;
 int victoryTimer = 0;
+
+Form CurrentForm();
+void GiveLoadoutItem(PlayState* play, ItemId pickup, ItemId item);
 
 void Notify(const std::string& message) {
     Notification::Emit({ .message = message, .remainingTime = 6.0f });
@@ -100,7 +104,7 @@ void SaveMeta() {
 
 void BuildRoomModel() {
     const Mesh& mesh = session.dungeon.geometry.mesh;
-    size_t gates = mesh.gateLinks.size();
+    size_t gates = mesh.gates.size();
     roomVtx.clear();
     roomVtx.reserve(mesh.triangles.size() * 3);
     roomDls.assign(gates + 1, {});
@@ -159,21 +163,49 @@ void BuildRoomModel() {
     roomShape.entriesEnd = roomEntries.data() + roomEntries.size();
 }
 
-void HideGate(size_t gate) {
-    roomEntries[gate + 1].opa = nullptr;
+// Keeps collision and rendering of one gate or door in step
+void SetGate(size_t gate, bool open) {
+    session.gatesOpen[gate] = open;
+    collision.SetGate(static_cast<int>(gate), open);
+    roomEntries[gate + 1].opa = open ? nullptr : roomDls[gate + 1].data();
 }
 
-void OpenGates(PlayState* play, GateKind kind) {
-    const Mesh& mesh = session.dungeon.geometry.mesh;
-    for (size_t g = 0; g < mesh.gateLinks.size(); g++) {
-        if (session.gatesOpen[g] || session.dungeon.layout.links[mesh.gateLinks[g]].gate != kind) {
+void SetDoors(int room, bool open) {
+    const auto& gates = session.dungeon.geometry.mesh.gates;
+    for (size_t g = 0; g < gates.size(); g++) {
+        if (gates[g].kind == GateKind::Door && gates[g].room == room) {
+            SetGate(g, open);
+        }
+    }
+}
+
+void OpenGates(GateKind kind) {
+    const auto& gates = session.dungeon.geometry.mesh.gates;
+    for (size_t g = 0; g < gates.size(); g++) {
+        if (session.gatesOpen[g] || gates[g].kind != kind) {
             continue;
         }
-        session.gatesOpen[g] = true;
-        collision.OpenGate(static_cast<int>(g));
-        HideGate(g);
+        SetGate(g, true);
         Audio_PlaySfx(NA_SE_SY_CORRECT_CHIME);
-        Notify(kind == GateKind::Key ? "The boss gate is open!" : "Every room cleared: a secret vault opened!");
+        Notify(kind == GateKind::Key ? "The boss gate is open!" : "The cracked wall crumbles!");
+    }
+}
+
+// Any explosion next to a cracked wall brings it down
+void CheckCrackedWalls(PlayState* play) {
+    const auto& gates = session.dungeon.geometry.mesh.gates;
+    for (Actor* actor = play->actorCtx.actorLists[ACTORCAT_EXPLOSIVES].first; actor != nullptr; actor = actor->next) {
+        if (actor->id != ACTOR_EN_BOM || actor->params != BOMB_TYPE_EXPLOSION) {
+            continue;
+        }
+        for (size_t g = 0; g < gates.size(); g++) {
+            const Gate& gate = gates[g];
+            float dx = actor->world.pos.x - gate.x, dz = actor->world.pos.z - gate.z;
+            if (gate.kind == GateKind::Secret && !session.gatesOpen[g] && dx * dx + dz * dz < 220.0f * 220.0f &&
+                fabsf(actor->world.pos.y - gate.y) < 250.0f) {
+                OpenGates(GateKind::Secret);
+            }
+        }
     }
 }
 
@@ -218,6 +250,11 @@ void EquipButton(int button, ItemId item) {
 // `pickup` is what gets granted (e.g. a bomb bag), `item` is what goes on a button (bombs).
 void GiveLoadoutItem(PlayState* play, ItemId pickup, ItemId item) {
     Item_Give(play, pickup);
+    for (int b = EQUIP_SLOT_C_LEFT; b <= EQUIP_SLOT_C_RIGHT; b++) {
+        if (gSaveContext.save.saveInfo.equips.buttonItems[0][b] == item) {
+            return; // already on a button
+        }
+    }
     for (int b = EQUIP_SLOT_C_LEFT; b <= EQUIP_SLOT_C_RIGHT; b++) {
         if (gSaveContext.save.saveInfo.equips.buttonItems[0][b] == ITEM_NONE) {
             EquipButton(b, item);
@@ -317,7 +354,10 @@ void StartRun(PlayState* play, Region region, uint32_t seed) {
     session.dungeon = std::move(dungeon);
     session.rooms.assign(session.dungeon.layout.rooms.size(), RoomState::Unvisited);
     session.rooms[0] = RoomState::Cleared;
-    session.gatesOpen.assign(session.dungeon.geometry.mesh.gateLinks.size(), false);
+    session.gatesOpen.assign(session.dungeon.geometry.mesh.gates.size(), false);
+    size_t roomCount = session.dungeon.layout.rooms.size();
+    session.offerTaken.assign(roomCount, std::vector<bool>(3, false));
+    session.offerItem.assign(roomCount, std::vector<Upgrade>(3, Upgrade::RazorEdge));
     snapshot = std::make_unique<Save>(gSaveContext.save);
     session.active = true;
     victoryTimer = 0;
@@ -371,9 +411,53 @@ void LoadObjects(PlayState* play) {
     }
 }
 
+Form CurrentForm() {
+    switch (GET_PLAYER_FORM) {
+        case PLAYER_FORM_DEKU:
+            return Form::Deku;
+        case PLAYER_FORM_GORON:
+            return Form::Goron;
+        case PLAYER_FORM_ZORA:
+            return Form::Zora;
+        default:
+            return Form::Human;
+    }
+}
+
+Masks OwnedMasks() {
+    return { INV_CONTENT(ITEM_MASK_DEKU) == ITEM_MASK_DEKU, INV_CONTENT(ITEM_MASK_GORON) == ITEM_MASK_GORON,
+             INV_CONTENT(ITEM_MASK_ZORA) == ITEM_MASK_ZORA };
+}
+
+void ApplyUpgrade(PlayState* play, Upgrade got) {
+    session.upgrades.Add(got);
+    auto& data = gSaveContext.save.saveInfo.playerData;
+    if (got == Upgrade::HeartContainer) {
+        data.healthCapacity += 0x10;
+        Health_ChangeBy(play, 0x10);
+    } else if (got == Upgrade::FairyBlessing) {
+        for (int slot = SLOT_BOTTLE_1; slot <= SLOT_BOTTLE_6; slot++) {
+            u8& item = gSaveContext.save.saveInfo.inventory.items[slot];
+            if (item == ITEM_NONE || item == ITEM_BOTTLE) {
+                item = ITEM_FAIRY;
+                break;
+            }
+        }
+    } else if (got == Upgrade::Bow) {
+        GiveLoadoutItem(play, ITEM_BOW, ITEM_BOW);
+    } else if (got == Upgrade::BombBag) {
+        GiveLoadoutItem(play, ITEM_BOMB_BAG_20, ITEM_BOMB);
+    }
+    Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
+    Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_DOWN);
+    Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_RIGHT);
+    func_80123140(play, GET_PLAYER(play)); // refresh equipment-derived player state
+    Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
+    Notify(std::string(Info(got).name) + ": " + Info(got).description);
+}
+
 void GrantReward(PlayState* play, int room) {
     const RoomContent& content = session.dungeon.content[room];
-    Player* player = GET_PLAYER(play);
     switch (content.reward) {
         case Reward::None:
             break;
@@ -401,33 +485,11 @@ void GrantReward(PlayState* play, int room) {
         case Reward::Upgrade: {
             Rng rng = Rng::Stream(session.dungeon.seed, 4, room);
             Upgrade got;
-            if (!session.upgrades.Roll(rng, got)) {
+            if (session.upgrades.Pick(rng, OwnedMasks(), got)) {
+                ApplyUpgrade(play, got);
+            } else {
                 Rupees_ChangeBy(50);
-                break;
             }
-            auto& data = gSaveContext.save.saveInfo.playerData;
-            if (got == Upgrade::HeartContainer) {
-                data.healthCapacity += 0x10;
-                Health_ChangeBy(play, 0x10);
-            } else if (got == Upgrade::FairyBlessing) {
-                for (int slot = SLOT_BOTTLE_1; slot <= SLOT_BOTTLE_6; slot++) {
-                    u8& item = gSaveContext.save.saveInfo.inventory.items[slot];
-                    if (item == ITEM_NONE || item == ITEM_BOTTLE) {
-                        item = ITEM_FAIRY;
-                        break;
-                    }
-                }
-            } else if (got == Upgrade::Bow) {
-                GiveLoadoutItem(play, ITEM_BOW, ITEM_BOW);
-            } else if (got == Upgrade::BombBag) {
-                GiveLoadoutItem(play, ITEM_BOMB_BAG_20, ITEM_BOMB);
-            }
-            Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
-            Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_DOWN);
-            Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_RIGHT);
-            func_80123140(play, player); // refresh equipment-derived player state
-            Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
-            Notify(std::string(Info(got).name) + ": " + Info(got).description);
             break;
         }
     }
@@ -437,20 +499,11 @@ void ClearRoom(PlayState* play, int room) {
     session.rooms[room] = RoomState::Cleared;
     session.fightingRoom = -1;
     session.enemies.clear();
+    SetDoors(room, true);
     GrantReward(play, room);
     if (session.dungeon.layout.rooms[room].kind == RoomKind::Key) {
         Notify("You found the boss key.");
-        OpenGates(play, GateKind::Key);
-    }
-    bool all = true;
-    for (size_t i = 0; i < session.rooms.size(); i++) {
-        RoomKind k = session.dungeon.layout.rooms[i].kind;
-        if (k == RoomKind::Combat || k == RoomKind::Key || k == RoomKind::Treasure) {
-            all &= session.rooms[i] == RoomState::Cleared;
-        }
-    }
-    if (all) {
-        OpenGates(play, GateKind::Secret);
+        OpenGates(GateKind::Key);
     }
 }
 
@@ -471,10 +524,19 @@ void EnterRoom(PlayState* play, int room) {
             session.enemies.insert(actor);
         }
     }
+    // Shops sell an upgrade decided when you first walk in
+    for (size_t i = 0; i < content.offers.size(); i++) {
+        Rng rng = Rng::Stream(session.dungeon.seed, 5, room);
+        if (content.offers[i].kind == OfferKind::Item) {
+            session.upgrades.Pick(rng, OwnedMasks(), session.offerItem[room][i]);
+        }
+    }
     if (session.enemies.empty()) {
         ClearRoom(play, room);
         return;
     }
+    SetDoors(room, false);
+    Audio_PlaySfx(NA_SE_SY_ERROR);
     session.rooms[room] = RoomState::Fighting;
     session.fightingRoom = room;
 }
@@ -486,6 +548,114 @@ const Tile* TileUnder(const Vec3f& pos) {
         return nullptr;
     }
     return &session.dungeon.geometry.At(tx, tz);
+}
+
+// ---- shops and deals ---------------------------------------------------------------------------
+
+// Describes the offer, and takes payment if the player presses A
+void UseOffer(PlayState* play, int room, size_t index, bool buy) {
+    const Offer& offer = session.dungeon.content[room].offers[index];
+    auto& data = gSaveContext.save.saveInfo.playerData;
+    Upgrade item = session.offerItem[room][index];
+    std::string name;
+    bool possible = true;
+    switch (offer.kind) {
+        case OfferKind::Heal:
+            name = "Red Potion: full health";
+            possible = data.health < data.healthCapacity;
+            break;
+        case OfferKind::Bombs:
+            name = "Bombs (20)";
+            break;
+        case OfferKind::Item:
+            possible = session.upgrades.CanTake(item);
+            name = possible ? std::string(Info(item).name) + ": " + Info(item).description : "Sold out";
+            break;
+        case OfferKind::FairyDeal:
+            item = Upgrade::FairysKiss;
+            possible = session.upgrades.CanTake(item);
+            name = std::string("Great Fairy: ") + Info(item).name + ", " + Info(item).description;
+            break;
+        case OfferKind::SalesmanDeal:
+            item = Upgrade::FierceEcho;
+            possible = session.upgrades.CanTake(item);
+            name = std::string("Happy Mask Salesman: ") + Info(item).name + ", " + Info(item).description;
+            break;
+    }
+    std::string price = offer.heartPrice ? "costs 1 heart container" : std::to_string(offer.price) + " rupees";
+    bool affordable = offer.heartPrice ? data.healthCapacity >= 0x20
+                                       : data.rupees + gSaveContext.rupeeAccumulator >= offer.price;
+    session.prompt = name + "  (" + price + ")" +
+                     (!possible     ? " - not needed"
+                      : !affordable ? " - you cannot afford it"
+                                    : " - press A");
+    if (!buy || !possible || !affordable) {
+        return;
+    }
+
+    session.offerTaken[room][index] = true;
+    if (offer.heartPrice) {
+        data.healthCapacity -= 0x10;
+        data.health = std::min<s16>(data.health, data.healthCapacity);
+    } else {
+        Rupees_ChangeBy(-offer.price);
+    }
+    if (offer.kind == OfferKind::Heal) {
+        Health_ChangeBy(play, 0x140);
+        Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
+    } else if (offer.kind == OfferKind::Bombs) {
+        GiveLoadoutItem(play, ITEM_BOMB_BAG_20, ITEM_BOMB); // bag first time, refill afterwards
+        AMMO(ITEM_BOMB) = CUR_CAPACITY(UPG_BOMB_BAG);
+        Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
+        Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_DOWN);
+        Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_RIGHT);
+        Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
+    } else {
+        ApplyUpgrade(play, item);
+    }
+}
+
+void UpdatePads(PlayState* play, const Tile* tile) {
+    session.prompt.clear();
+    if (tile == nullptr || tile->room < 0) {
+        return;
+    }
+    int room = tile->room;
+    Player* player = GET_PLAYER(play);
+    int tx = static_cast<int>((player->actor.world.pos.x - TileWorld(0)) / kTileUnits);
+    int tz = static_cast<int>((player->actor.world.pos.z - TileWorld(0)) / kTileUnits);
+    const auto& offers = session.dungeon.content[room].offers;
+    for (size_t i = 0; i < offers.size(); i++) {
+        if (offers[i].tx == tx && offers[i].tz == tz && !session.offerTaken[room][i]) {
+            bool buy = CHECK_BTN_ALL(play->state.input[0].press.button, BTN_A) &&
+                       fabsf(player->actor.speed) < 1.0f;
+            UseOffer(play, room, i, buy);
+        }
+    }
+}
+
+// Effects of upgrades that trigger when a monster dies
+void ApplyKills(PlayState* play) {
+    std::vector<Vec3> kills;
+    kills.swap(session.pendingKills);
+    for (const Vec3& at : kills) {
+        KillEffect effect = session.upgrades.OnKill(CurrentForm());
+        if (effect.heal) {
+            Health_ChangeBy(play, effect.heal);
+        }
+        if (effect.magic) {
+            Magic_Add(play, effect.magic);
+        }
+        if (effect.explode) {
+            Player* player = GET_PLAYER(play);
+            player->invincibilityTimer = -20; // your own trick does not hurt you
+            Actor* bomb = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_BOM, at.x, at.y + 20.0f, at.z, 0, 0, 0,
+                                      BOMB_TYPE_BODY);
+            if (bomb != nullptr) {
+                reinterpret_cast<EnBom*>(bomb)->timer = 0;
+            }
+        }
+    }
 }
 
 // ---- per frame ---------------------------------------------------------------------------------
@@ -516,6 +686,9 @@ void UpdateDungeon(PlayState* play) {
         session.rooms[tile->room] == RoomState::Unvisited) {
         EnterRoom(play, tile->room);
     }
+
+    CheckCrackedWalls(play);
+    UpdatePads(play, tile);
 
     // Poison pools. Deku Link is at home in the swamp.
     if (tile != nullptr && tile->type == TileType::Hazard && grounded && GET_PLAYER_FORM != PLAYER_FORM_DEKU) {
@@ -566,6 +739,7 @@ void OnFrame() {
         requests.forceClear = false;
         if (session.fightingRoom >= 0) {
             for (Actor* actor : std::set<Actor*>(session.enemies)) {
+                session.enemies.erase(actor); // skipped monsters do not count as kills
                 Actor_Kill(actor);
             }
             ClearRoom(play, session.fightingRoom);
@@ -574,6 +748,7 @@ void OnFrame() {
     if (play->pauseCtx.state != PAUSE_STATE_OFF || play->gameOverCtx.state != GAMEOVER_INACTIVE) {
         return;
     }
+    ApplyKills(play);
     UpdateDungeon(play);
     if (session.active && session.fightingRoom >= 0 && session.enemies.empty()) {
         ClearRoom(play, session.fightingRoom);
@@ -614,6 +789,12 @@ void OnRoomLoaded(s8 sceneId, s8 roomNum) {
         session.rooms[session.fightingRoom] = RoomState::Unvisited;
         session.fightingRoom = -1;
     }
+    session.pendingKills.clear();
+    // Collision is allocated with everything raised; now lower the doors and reopen opened gates
+    const auto& gates = session.dungeon.geometry.mesh.gates;
+    for (size_t g = 0; g < gates.size(); g++) {
+        SetGate(g, gates[g].kind == GateKind::Door || session.gatesOpen[g]);
+    }
     LoadObjects(play);
 }
 
@@ -622,7 +803,13 @@ void RegisterRoguelite() {
     gi->RegisterGameHook<GameInteractor::OnGameStateUpdate>(OnFrame);
     gi->RegisterGameHook<GameInteractor::OnSceneInit>(OnSceneInit);
     gi->RegisterGameHook<GameInteractor::AfterRoomSceneCommands>(OnRoomLoaded);
-    gi->RegisterGameHook<GameInteractor::OnActorDestroy>([](Actor* actor) { session.enemies.erase(actor); });
+    gi->RegisterGameHook<GameInteractor::OnActorDestroy>([](Actor* actor) {
+        if (session.enemies.erase(actor) && session.active && gPlayState != nullptr &&
+            gPlayState->transitionTrigger == TRANS_TRIGGER_OFF &&
+            gPlayState->transitionMode == TRANS_MODE_OFF) { // not merely unloading the scene
+            session.pendingKills.push_back({ actor->world.pos.x, actor->world.pos.y, actor->world.pos.z });
+        }
+    });
     // Song of Time or a save reload during a run would persist temporary items: end the run first
     gi->RegisterGameHook<GameInteractor::BeforeEndOfCycleSave>([]() { EndRun("Time rewound; expedition lost."); });
     gi->RegisterGameHook<GameInteractor::OnSaveLoad>([](s16 fileNum) {
@@ -654,7 +841,7 @@ void RegisterRoguelite() {
             va_arg(args, DamageTable*);
             f32* damage = va_arg(args, f32*);
             if (*damage > 0.0f) {
-                *damage += session.upgrades.DamageBonus();
+                *damage += session.upgrades.DamageBonus(CurrentForm());
             }
             va_end(args);
         });
@@ -703,12 +890,6 @@ extern "C" CollisionHeader* Roguelite_OverrideCollision(PlayState* play, Collisi
     }
     collision.Build(session.dungeon);
     BuildRoomModel();
-    for (size_t g = 0; g < session.gatesOpen.size(); g++) {
-        if (session.gatesOpen[g]) {
-            collision.OpenGate(static_cast<int>(g));
-            HideGate(g);
-        }
-    }
     return &collision.header;
 }
 

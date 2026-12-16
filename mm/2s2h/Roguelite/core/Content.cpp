@@ -42,6 +42,19 @@ std::vector<Choice> Roster(Region region) {
 
 } // namespace
 
+std::vector<Offer> OffersFor(const Room& r) {
+    int cx = CentreTile(r.gx), cz = CentreTile(r.gz) - 1;
+    if (r.kind == RoomKind::Shop) {
+        return { { OfferKind::Heal, 20, 0, cx - 2, cz },
+                 { OfferKind::Item, 40, 0, cx, cz },
+                 { OfferKind::Bombs, 30, 0, cx + 2, cz } };
+    }
+    if (r.kind == RoomKind::Deal) {
+        return { { OfferKind::FairyDeal, 0, 1, cx - 2, cz }, { OfferKind::SalesmanDeal, 0, 1, cx + 2, cz } };
+    }
+    return {};
+}
+
 RoomContent GenerateRoomContent(const Dungeon& d, int room, int escalation) {
     RoomContent out;
     const Room& r = d.layout.rooms[room];
@@ -70,6 +83,10 @@ RoomContent GenerateRoomContent(const Dungeon& d, int room, int escalation) {
 
     switch (r.kind) {
         case RoomKind::Entrance:
+            break;
+        case RoomKind::Shop:
+        case RoomKind::Deal:
+            out.offers = OffersFor(r);
             break;
         case RoomKind::Combat:
             fill(budget);

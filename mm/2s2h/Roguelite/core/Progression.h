@@ -26,15 +26,39 @@ enum class Upgrade {
     BombBag,
     StoneSkin,
     CursedHeart,
+    VolatileStrikes,
+    GoronFury,
+    DekuBloom,
+    ZoraTide,
+    FairysKiss, // deal only
+    FierceEcho, // deal only
     Count
 };
 enum class Rarity { Common, Uncommon, Rare };
+enum class Form { Human, Deku, Goron, Zora };
+
+// Which transformation masks the run has
+struct Masks {
+    bool deku = false, goron = false, zora = false;
+    bool Has(Form f) const {
+        return f == Form::Human || (f == Form::Deku && deku) || (f == Form::Goron && goron) ||
+               (f == Form::Zora && zora);
+    }
+};
+
+struct KillEffect {
+    bool explode = false;
+    int heal = 0; // health units, 16 per heart
+    int magic = 0;
+};
 
 struct UpgradeInfo {
     const char* name;
     const char* description;
     Rarity rarity;
     int maxStacks;
+    Form form = Form::Human; // only offered if the run has this mask
+    bool dealOnly = false;
 };
 const UpgradeInfo& Info(Upgrade u);
 
@@ -59,11 +83,16 @@ struct RunUpgrades {
     int Get(Upgrade u) const {
         return stacks[static_cast<int>(u)];
     }
-    // Picks an upgrade that is not maxed and applies it. False if everything is maxed.
-    bool Roll(Rng& rng, Upgrade& out);
-    int DamageBonus() const {
-        return Get(Upgrade::RazorEdge) + 2 * Get(Upgrade::CursedHeart);
+    // Picks a random upgrade that can still be taken. False if there is none.
+    bool Pick(Rng& rng, const Masks& masks, Upgrade& out) const;
+    bool CanTake(Upgrade u) const {
+        return Get(u) < Info(u).maxStacks;
     }
+    void Add(Upgrade u) {
+        stacks[static_cast<int>(u)]++;
+    }
+    int DamageBonus(Form form) const;
+    KillEffect OnKill(Form form) const;
     // Takes and returns a health change as the engine does: negative is harm, 16 per heart.
     // A real hit is never reduced to nothing.
     int AdjustDamageTaken(int healthChange) const;

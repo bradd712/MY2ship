@@ -27,6 +27,12 @@ const UpgradeInfo& Info(Upgrade u) {
         { "Bomb Bag", "20 bombs", Rarity::Uncommon, 1 },
         { "Stone Skin", "Halves damage taken", Rarity::Rare, 1 },
         { "Cursed Heart", "+2 attack damage, +50% damage taken", Rarity::Rare, 1 },
+        { "Volatile Strikes", "Defeated monsters explode", Rarity::Uncommon, 1 },
+        { "Goron's Fury", "+3 attack damage as a Goron", Rarity::Uncommon, 1, Form::Goron },
+        { "Deku Bloom", "Deku kills restore magic", Rarity::Uncommon, 1, Form::Deku },
+        { "Zora Tide", "Zora kills restore half a heart", Rarity::Uncommon, 1, Form::Zora },
+        { "Great Fairy's Kiss", "Every kill restores a quarter heart", Rarity::Rare, 1, Form::Human, true },
+        { "Fierce Deity's Echo", "+3 attack damage as Link", Rarity::Rare, 1, Form::Human, true },
     };
     return table[static_cast<int>(u)];
 }
@@ -85,22 +91,46 @@ bool Meta::FromJson(const std::string& text) {
     } catch (const nlohmann::json::exception&) { return false; }
 }
 
-bool RunUpgrades::Roll(Rng& rng, Upgrade& out) {
+bool RunUpgrades::Pick(Rng& rng, const Masks& masks, Upgrade& out) const {
     std::vector<Upgrade> pool;
     for (int i = 0; i < static_cast<int>(Upgrade::Count); i++) {
-        const UpgradeInfo& info = Info(static_cast<Upgrade>(i));
-        if (stacks[i] >= info.maxStacks) {
+        Upgrade u = static_cast<Upgrade>(i);
+        const UpgradeInfo& info = Info(u);
+        if (!CanTake(u) || info.dealOnly || !masks.Has(info.form)) {
             continue;
         }
         int weight = info.rarity == Rarity::Common ? 6 : info.rarity == Rarity::Uncommon ? 3 : 1;
-        pool.insert(pool.end(), weight, static_cast<Upgrade>(i));
+        pool.insert(pool.end(), weight, u);
     }
     if (pool.empty()) {
         return false;
     }
     out = pool[rng.Range(0, static_cast<int>(pool.size()) - 1)];
-    stacks[static_cast<int>(out)]++;
     return true;
+}
+
+int RunUpgrades::DamageBonus(Form form) const {
+    int bonus = Get(Upgrade::RazorEdge) + 2 * Get(Upgrade::CursedHeart);
+    if (form == Form::Goron) {
+        bonus += 3 * Get(Upgrade::GoronFury);
+    }
+    if (form == Form::Human) {
+        bonus += 3 * Get(Upgrade::FierceEcho);
+    }
+    return bonus;
+}
+
+KillEffect RunUpgrades::OnKill(Form form) const {
+    KillEffect e;
+    e.explode = Get(Upgrade::VolatileStrikes) > 0;
+    e.heal = 4 * Get(Upgrade::FairysKiss);
+    if (form == Form::Zora) {
+        e.heal += 8 * Get(Upgrade::ZoraTide);
+    }
+    if (form == Form::Deku) {
+        e.magic = 12 * Get(Upgrade::DekuBloom);
+    }
+    return e;
 }
 
 int RunUpgrades::AdjustDamageTaken(int healthChange) const {

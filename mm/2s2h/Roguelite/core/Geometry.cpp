@@ -1,5 +1,6 @@
 #include "Dungeon.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <tuple>
@@ -12,16 +13,16 @@ struct Color {
 };
 
 struct Palette {
-    Color floorA, floorB, corridor, wallLow, wallHigh, hazard, ice, gate, secretGate, bossFloor;
+    Color floorA, floorB, corridor, wallLow, wallHigh, hazard, ice, gate, door, bossFloor, pad;
 };
 
 Palette PaletteFor(Region region) {
     if (region == Region::Snowhead) {
         return { { 205, 215, 228 }, { 186, 198, 216 }, { 150, 160, 180 }, { 70, 90, 130 }, { 150, 180, 215 },
-                 { 40, 70, 150 },   { 140, 210, 240 }, { 230, 190, 60 },  { 120, 140, 180 }, { 160, 150, 190 } };
+                 { 40, 70, 150 },   { 140, 210, 240 }, { 230, 190, 60 },  { 190, 60, 50 },   { 160, 150, 190 }, { 240, 200, 90 } };
     }
     return { { 96, 110, 62 }, { 82, 96, 54 },    { 100, 82, 56 },  { 52, 38, 28 },  { 112, 90, 60 },
-             { 120, 40, 140 }, { 140, 210, 240 }, { 230, 190, 60 }, { 92, 72, 50 },  { 104, 70, 70 } };
+             { 120, 40, 140 }, { 140, 210, 240 }, { 230, 190, 60 }, { 150, 40, 30 }, { 104, 70, 70 },  { 210, 170, 60 } };
 }
 
 // Is the tile at offset (dx,dz) from the centre part of the room? The centre rows and columns
@@ -66,9 +67,30 @@ struct MeshBuilder {
         return idx;
     }
 
-    void Quad(int a, int b, int c, int d, bool floor, TileType type, int gate = -1) {
-        mesh.triangles.push_back({ { a, b, c }, floor, type, gate });
-        mesh.triangles.push_back({ { a, c, d }, floor, type, gate });
+    void Quad(int a, int b, int c, int d, bool floor, TileType type, int gate = -1, bool solid = true) {
+        mesh.triangles.push_back({ { a, b, c }, floor, type, gate, solid });
+        mesh.triangles.push_back({ { a, c, d }, floor, type, gate, solid });
+    }
+
+    // Dark zigzags just in front of a wall running x0,z0 -> x1,z1, drawn but not solid
+    void Cracks(int x0, int y, int z0, int x1, int z1, int gate) {
+        double dx = x1 - x0, dz = z1 - z0, len = std::sqrt(dx * dx + dz * dz);
+        double ox = -dz / len * 3.0, oz = dx / len * 3.0; // out of the wall's front face
+        static const double segs[][4] = { // u0, height0, u1, height1
+            { 0.50, 0, 0.42, 70 },  { 0.42, 70, 0.55, 140 }, { 0.55, 140, 0.47, 230 },
+            { 0.42, 70, 0.22, 110 }, { 0.55, 140, 0.76, 185 } };
+        const Color dark{ 12, 8, 6 };
+        for (const auto& s : segs) {
+            auto v = [&](double u, double h) {
+                mesh.vertices.push_back({ static_cast<int16_t>(std::lround(x0 + dx * u + ox)),
+                                          static_cast<int16_t>(std::lround(y + h)),
+                                          static_cast<int16_t>(std::lround(z0 + dz * u + oz)), dark.r, dark.g,
+                                          dark.b });
+                return static_cast<int>(mesh.vertices.size()) - 1;
+            };
+            int a = v(s[0], s[1]), b = v(s[0] + 0.04, s[1]), c = v(s[2] + 0.04, s[3]), d = v(s[2], s[3]);
+            Quad(a, b, c, d, false, TileType::Floor, gate, false);
+        }
     }
 
     // Vertical quad along the edge p0->p1, facing to the right of that direction when seen from
@@ -112,7 +134,8 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
                 t.type = TileType::Floor;
                 t.room = static_cast<int16_t>(i);
                 t.h.fill(static_cast<int16_t>(r.height));
-                bool safe = dx == 0 || dz == 0 || r.kind == RoomKind::Entrance || r.kind == RoomKind::Rest;
+                bool safe = dx == 0 || dz == 0 || r.kind == RoomKind::Entrance || r.kind == RoomKind::Rest ||
+                            r.kind == RoomKind::Shop || r.kind == RoomKind::Deal;
                 if (region == Region::Snowhead && !safe && rng.Chance(35)) {
                     t.type = TileType::Ice;
                 } else if (region == Region::Woodfall && !safe && r.kind != RoomKind::Boss && rng.Chance(14)) {
@@ -125,6 +148,8 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
     // Corridors: two tiles wide, ramping between the two room edges
     struct GateSpot {
         int link;
+        GateKind kind;
+        int room;
         bool alongX;
         int tx, tz; // first tile after the gate line
     };
@@ -157,10 +182,16 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
                 }
             }
         }
+        auto spot = [&](GateKind kind, int room, int at) {
+            gates.push_back(
+                { static_cast<int>(li), kind, room, alongX, alongX ? at : side, alongX ? side : at });
+        };
         if (link.gate != GateKind::None) {
-            int mid = from + length / 2;
-            gates.push_back({ static_cast<int>(li), alongX, alongX ? mid : side, alongX ? side : mid });
+            spot(link.gate, -1, from + length / 2);
         }
+        // Doors sit one tile into the corridor so they never close on someone just inside a room
+        spot(GateKind::Door, static_cast<int>(a - layout.rooms.data()), from + 1);
+        spot(GateKind::Door, static_cast<int>(b - layout.rooms.data()), to - 1);
     }
 
     // Mesh
@@ -186,6 +217,13 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
             } else if (t.type == TileType::Hazard) {
                 c = pal.hazard;
             }
+            if (t.room >= 0) {
+                for (const Offer& offer : OffersFor(layout.rooms[t.room])) {
+                    if (offer.tx == tx && offer.tz == tz) {
+                        c = pal.pad;
+                    }
+                }
+            }
             // Counter-clockwise from above, so the normal points up
             mb.Quad(mb.Vert(x0, t.h[0], z0, c), mb.Vert(x0, t.h[3], z1, c), mb.Vert(x1, t.h[2], z1, c),
                     mb.Vert(x1, t.h[1], z0, c), true, t.type);
@@ -206,23 +244,25 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
         }
     }
 
-    // Gates: a double sided wall across the corridor
+    // Gates and doors: a double sided wall across the corridor
     for (const auto& spot : gates) {
-        int gate = static_cast<int>(g.mesh.gateLinks.size());
-        g.mesh.gateLinks.push_back(spot.link);
-        bool secret = layout.links[spot.link].gate == GateKind::Secret;
-        Color c = secret ? pal.secretGate : pal.gate;
-        Color top{ static_cast<uint8_t>(c.r / 2), static_cast<uint8_t>(c.g / 2), static_cast<uint8_t>(c.b / 2) };
+        int gate = static_cast<int>(g.mesh.gates.size());
         const Tile& t = g.At(spot.tx, spot.tz);
-        int x0 = TileWorld(spot.tx), z0 = TileWorld(spot.tz);
-        if (spot.alongX) {
-            int z1 = z0 + 2 * kTileUnits, y = t.h[0];
-            mb.Wall(x0, y, z1, x0, y, z0, kWallHeight, c, top, gate);
-            mb.Wall(x0, y, z0, x0, y, z1, kWallHeight, c, top, gate);
-        } else {
-            int x1 = x0 + 2 * kTileUnits, y = t.h[0];
-            mb.Wall(x0, y, z0, x1, y, z0, kWallHeight, c, top, gate);
-            mb.Wall(x1, y, z0, x0, y, z0, kWallHeight, c, top, gate);
+        int x0 = TileWorld(spot.tx), z0 = TileWorld(spot.tz), y = t.h[0];
+        int x1 = spot.alongX ? x0 : x0 + 2 * kTileUnits;
+        int z1 = spot.alongX ? z0 + 2 * kTileUnits : z0;
+        g.mesh.gates.push_back({ spot.link, spot.kind, spot.room, (x0 + x1) / 2, y, (z0 + z1) / 2 });
+
+        Color low = spot.kind == GateKind::Key ? pal.gate : spot.kind == GateKind::Door ? pal.door : pal.wallLow;
+        Color high = spot.kind == GateKind::Secret
+                         ? pal.wallHigh
+                         : Color{ static_cast<uint8_t>(low.r / 2), static_cast<uint8_t>(low.g / 2),
+                                  static_cast<uint8_t>(low.b / 2) };
+        mb.Wall(x0, y, z0, x1, y, z1, kWallHeight, low, high, gate);
+        mb.Wall(x1, y, z1, x0, y, z0, kWallHeight, low, high, gate);
+        if (spot.kind == GateKind::Secret) {
+            mb.Cracks(x0, y, z0, x1, z1, gate);
+            mb.Cracks(x1, y, z1, x0, z0, gate);
         }
     }
     return g;

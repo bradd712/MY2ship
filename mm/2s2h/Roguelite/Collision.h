@@ -13,14 +13,16 @@ struct CollisionData {
     CollisionHeader header{};
     std::vector<Vec3s> vertices;
     std::vector<CollisionPoly> polys;
-    std::vector<int> polyGate;                 // gate index per poly, or -1
     std::vector<std::vector<int>> gateVerts;   // vertex indices per gate
     SurfaceType surfaces[2]{};
     BgCamInfo cameras[1]{};
 
+    std::vector<bool> gateOpen;
+
+    // Builds with every gate raised, so the engine's lookup knows where each one stands.
     void Build(const Dungeon& d);
-    // Drops a gate's wall far below the floor. Safe to call once per Build.
-    void OpenGate(int gate);
+    // Opening drops the wall far below the floor; closing puts it back. Only after BgCheck_Allocate.
+    void SetGate(int gate, bool open);
 };
 
 constexpr int kGateDrop = 4000;

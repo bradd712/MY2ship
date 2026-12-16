@@ -91,7 +91,8 @@ Layout GenerateLayout(uint32_t seed, Region region) {
         l.key = branch(RoomKind::Key);
         int treasure = branch(RoomKind::Treasure);
         int secret = branch(RoomKind::Secret);
-        if (l.key < 0 || treasure < 0 || secret < 0) {
+        int shop = branch(RoomKind::Shop);
+        if (l.key < 0 || treasure < 0 || secret < 0 || shop < 0) {
             continue;
         }
         if (rng.Chance(60)) {
@@ -99,6 +100,9 @@ Layout GenerateLayout(uint32_t seed, Region region) {
         }
         if (rng.Chance(40)) {
             branch(RoomKind::Treasure);
+        }
+        if (rng.Chance(60)) {
+            branch(RoomKind::Deal);
         }
 
         for (auto& link : l.links) {
@@ -117,6 +121,10 @@ Layout GenerateLayout(uint32_t seed, Region region) {
             r.halfW = big ? 4 : rng.Range(2, 3);
             r.halfD = big ? 4 : rng.Range(2, 3);
             r.shape = big ? 1 : rng.Range(0, 4);
+            if (r.kind == RoomKind::Shop || r.kind == RoomKind::Deal) {
+                r.halfW = 3; // room for the pads
+                r.shape = 0;
+            }
         }
         // Links are created parent-first, so parents already have their height. Corridors are at
         // least 2 tiles (400 units) long, which keeps a 180 unit climb walkable.

@@ -50,7 +50,7 @@ static Vec3f Centre(const Dungeon& d, int tx, int tz, float up) {
 // Is this tile edge crossed by a gate triangle of the given gate?
 static int GateOnEdge(const Dungeon& d, int tx, int tz, bool east) {
     for (const auto& tri : d.geometry.mesh.triangles) {
-        if (tri.gate < 0) {
+        if (tri.gate < 0 || !tri.solid || d.geometry.mesh.gates[tri.gate].kind == GateKind::Door) {
             continue;
         }
         const Vertex &a = d.geometry.mesh.vertices[tri.v[0]], &b = d.geometry.mesh.vertices[tri.v[1]];
@@ -74,6 +74,16 @@ static void Probe(Region region, uint32_t seed) {
     play.sceneId = SCENE_KAKUSIANA; // the host scene decides the engine's memory budget
     THA_Init(&play.state.tha, heap, sizeof(heap));
     BgCheck_Allocate(&play.colCtx, &play, &col.header);
+
+    const auto& gates = d.geometry.mesh.gates;
+    auto doors = [&](bool open) {
+        for (size_t g = 0; g < gates.size(); g++) {
+            if (gates[g].kind == GateKind::Door) {
+                col.SetGate(static_cast<int>(g), open);
+            }
+        }
+    };
+    doors(true); // as the game does once the room has loaded
 
     auto walkable = [&](int x, int z) {
         return x >= 0 && z >= 0 && x < kMapTiles && z < kMapTiles && d.geometry.At(x, z).type != TileType::Void;
@@ -118,7 +128,10 @@ static void Probe(Region region, uint32_t seed) {
     }
 
     // A walking body cannot pass a closed gate, and can once it opens
-    for (size_t g = 0; g < d.geometry.mesh.gateLinks.size(); g++) {
+    for (size_t g = 0; g < gates.size(); g++) {
+        if (gates[g].kind == GateKind::Door) {
+            continue;
+        }
         for (int pass = 0; pass < 2; pass++) {
             for (int tz = 0; tz < kMapTiles - 1; tz++) {
                 for (int tx = 0; tx < kMapTiles - 1; tx++) {
@@ -148,7 +161,30 @@ static void Probe(Region region, uint32_t seed) {
                 }
             }
             if (pass == 0) {
-                col.OpenGate(static_cast<int>(g));
+                col.SetGate(static_cast<int>(g), true);
+            }
+        }
+    }
+
+    // Combat doors: lowered at load, raised for a fight, lowered again, twice over
+    for (int cycle = 0; cycle < 4; cycle++) {
+        bool raised = cycle % 2 == 1;
+        doors(!raised);
+        for (size_t g = 0; g < gates.size(); g++) {
+            if (gates[g].kind != GateKind::Door) {
+                continue;
+            }
+            const Gate& gate = gates[g];
+            bool alongX = d.layout.rooms[d.layout.links[gate.link].a].gz ==
+                          d.layout.rooms[d.layout.links[gate.link].b].gz;
+            for (int lane = -1; lane <= 1; lane += 2) { // both tiles of the corridor
+                Vec3f a = { (float)gate.x, gate.y + 70.0f, (float)gate.z }, b = a;
+                (alongX ? a.z : a.x) += lane * 100.0f;
+                (alongX ? b.z : b.x) += lane * 100.0f;
+                (alongX ? a.x : a.z) -= 40.0f;
+                (alongX ? b.x : b.z) += 40.0f;
+                EXPECT(LineBlocked(a, b) == raised && LineBlocked(b, a) == raised, "seed %u door %zu cycle %d", seed,
+                       g, cycle);
             }
         }
     }

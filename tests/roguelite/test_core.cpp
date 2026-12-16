@@ -41,7 +41,17 @@ int main(int argc, char** argv) {
                 CHECK(t.floor ? ny > 0 : ny == 0);               // floors face up, walls are vertical
                 CHECK(std::abs(a.x) < 32000 && std::abs(a.y) < 32000);
             }
+            int shops = 0;
+            size_t doorCount = 0;
+            for (const auto& gate : m.gates)
+                doorCount += gate.kind == GateKind::Door;
+            CHECK(doorCount == 2 * d.layout.links.size()); // every doorway can lock
             for (size_t i = 0; i < d.layout.rooms.size(); i++) {
+                shops += d.layout.rooms[i].kind == RoomKind::Shop;
+                for (const Offer& o : OffersFor(d.layout.rooms[i])) {
+                    const Tile& tile = d.geometry.At(o.tx, o.tz);
+                    CHECK(tile.room == (int)i && tile.type == TileType::Floor);
+                }
                 RoomKind k = d.layout.rooms[i].kind;
                 for (int day = 0; day < 3; day++) {
                     RoomContent c = GenerateRoomContent(d, (int)i, day);
@@ -50,6 +60,7 @@ int main(int argc, char** argv) {
                     CHECK(c.enemies.size() <= 7);
                 }
             }
+            CHECK(shops == 1);
             if (s < 200) { // determinism
                 Dungeon e = Generate(s, region);
                 CHECK(e.geometry.mesh.vertices.size() == m.vertices.size());
@@ -78,9 +89,21 @@ int main(int argc, char** argv) {
     Rng rng(7);
     Upgrade u;
     int rolls = 0;
-    while (run.Roll(rng, u))
+    while (run.Pick(rng, Masks{}, u)) { // no masks: nothing mask linked or deal only
+        CHECK(Info(u).form == Form::Human && !Info(u).dealOnly);
+        run.Add(u);
         rolls++;
-    CHECK(rolls == 3 + 1 + 4 + 6 + 1 + 1 + 1 + 1);
+    }
+    CHECK(rolls == 3 + 1 + 4 + 6 + 1 + 1 + 1 + 1 + 1);
+    while (run.Pick(rng, Masks{ true, true, true }, u)) {
+        CHECK(!Info(u).dealOnly);
+        run.Add(u);
+        rolls++;
+    }
+    CHECK(rolls == 19 + 3);
+    CHECK(run.DamageBonus(Form::Goron) == run.DamageBonus(Form::Zora) + 3);
+    CHECK(run.OnKill(Form::Deku).magic > 0 && run.OnKill(Form::Human).magic == 0);
+    CHECK(run.OnKill(Form::Zora).heal == 8 && run.OnKill(Form::Human).explode);
     RunUpgrades none, skin, cursed;
     skin.stacks[(int)Upgrade::StoneSkin] = 1;
     cursed.stacks[(int)Upgrade::CursedHeart] = 1;

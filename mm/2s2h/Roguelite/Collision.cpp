@@ -8,8 +8,8 @@ void CollisionData::Build(const Dungeon& d) {
     const Mesh& mesh = d.geometry.mesh;
     vertices.clear();
     polys.clear();
-    polyGate.clear();
-    gateVerts.assign(mesh.gateLinks.size(), {});
+    gateVerts.assign(mesh.gates.size(), {});
+    gateOpen.assign(mesh.gates.size(), false);
 
     int minX = 32767, minY = 32767, minZ = 32767, maxX = -32768, maxY = -32768, maxZ = -32768;
     for (const auto& v : mesh.vertices) {
@@ -29,6 +29,9 @@ void CollisionData::Build(const Dungeon& d) {
     cameras[0].setting = CAM_SET_DUNGEON0;
 
     for (const auto& tri : mesh.triangles) {
+        if (!tri.solid) {
+            continue;
+        }
         const Vertex& a = mesh.vertices[tri.v[0]];
         const Vertex& b = mesh.vertices[tri.v[1]];
         const Vertex& c = mesh.vertices[tri.v[2]];
@@ -47,7 +50,6 @@ void CollisionData::Build(const Dungeon& d) {
                           static_cast<s16>(COLPOLY_SNORMAL(nz)) };
         poly.dist = static_cast<s16>(std::lround(-(nx * a.x + ny * a.y + nz * a.z)));
         polys.push_back(poly);
-        polyGate.push_back(tri.gate);
         if (tri.gate >= 0) {
             auto& list = gateVerts[tri.gate];
             for (int v : tri.v) {
@@ -71,9 +73,13 @@ void CollisionData::Build(const Dungeon& d) {
     header.bgCamList = cameras;
 }
 
-void CollisionData::OpenGate(int gate) {
+void CollisionData::SetGate(int gate, bool open) {
+    if (gateOpen[gate] == open) {
+        return;
+    }
+    gateOpen[gate] = open;
     for (int v : gateVerts[gate]) {
-        vertices[v].y -= kGateDrop;
+        vertices[v].y += open ? -kGateDrop : kGateDrop;
     }
 }
 
