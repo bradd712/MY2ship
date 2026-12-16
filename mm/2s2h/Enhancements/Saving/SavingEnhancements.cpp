@@ -2,6 +2,7 @@
 #include "BenPort.h"
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/ShipInit.hpp"
+#include "2s2h/Roguelite/Roguelite.h"
 #include "2s2h/CustomMessage/CustomMessage.h"
 
 extern "C" {
@@ -99,6 +100,11 @@ extern "C" void SavingEnhancements_ClearSaveEntranceInfo() {
 }
 
 extern "C" bool SavingEnhancements_CanSave() {
+    // Saving mid-expedition would make temporary run items permanent
+    if (Roguelite_IsRunActive()) {
+        return false;
+    }
+
     // Game State
     if (gPlayState == NULL || GET_PLAYER(gPlayState) == NULL) {
         return false;

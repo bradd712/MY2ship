@@ -1,0 +1,121 @@
+#pragma once
+// Engine-independent dungeon model. Nothing in core/ may include game headers.
+#include "Rng.h"
+#include <array>
+#include <string>
+#include <vector>
+
+namespace Roguelite {
+
+enum class Region { Woodfall, Snowhead };
+enum class RoomKind { Entrance, Combat, Key, Treasure, Rest, Secret, Boss };
+enum class GateKind { None, Key, Secret };
+
+constexpr int kGridSize = 5;      // macro cells per side
+constexpr int kCellTiles = 11;    // tiles per macro cell
+constexpr int kTileUnits = 200;   // world units per tile
+constexpr int kMapTiles = kGridSize * kCellTiles;
+constexpr int kWallHeight = 320;
+
+struct Room {
+    RoomKind kind = RoomKind::Combat;
+    int gx = 0, gz = 0;     // macro cell
+    int depth = 0;          // distance from entrance
+    int halfW = 3, halfD = 3; // room spans [-half, +half] tiles around its centre
+    int shape = 0;          // 0 rect, 1 cut corners, 2 L, 3 cross, 4 pillared
+    int height = 0;         // floor height in world units
+};
+
+struct Link {
+    int a = 0, b = 0;
+    GateKind gate = GateKind::None;
+};
+
+struct Layout {
+    std::vector<Room> rooms; // rooms[0] is the entrance
+    std::vector<Link> links;
+    int boss = 0;
+    int key = 0;
+};
+
+enum class TileType : uint8_t { Void, Floor, Ice, Hazard };
+
+struct Tile {
+    TileType type = TileType::Void;
+    int16_t room = -1;                    // -1 for corridors
+    std::array<int16_t, 4> h{ 0, 0, 0, 0 }; // corners: (x0,z0) (x1,z0) (x1,z1) (x0,z1)
+};
+
+struct Vertex {
+    int16_t x, y, z;
+    uint8_t r, g, b;
+};
+
+// One triangle. Wound counter-clockwise seen from the side the normal points to.
+struct Triangle {
+    int v[3];
+    bool floor = false;
+    TileType type = TileType::Floor;
+    int gate = -1; // index into Mesh::gateLinks, or -1
+};
+
+struct Mesh {
+    std::vector<Vertex> vertices;
+    std::vector<Triangle> triangles;
+    std::vector<int> gateLinks; // link index per gate
+};
+
+struct Geometry {
+    std::vector<Tile> tiles; // kMapTiles * kMapTiles
+    Mesh mesh;
+    const Tile& At(int tx, int tz) const {
+        return tiles[tz * kMapTiles + tx];
+    }
+    Tile& At(int tx, int tz) {
+        return tiles[tz * kMapTiles + tx];
+    }
+};
+
+enum class EnemyType { DekuBaba, Keese, IceKeese, ChuChu, IceChuChu, Wolfos, WhiteWolfos, Dinolfos, IronKnuckle };
+
+struct EnemySpawn {
+    EnemyType type;
+    int16_t x, y, z;
+    bool elite = false;
+};
+
+enum class Reward { None, Upgrade, Heal, Rupees, TimeShards, Victory };
+
+struct RoomContent {
+    std::vector<EnemySpawn> enemies;
+    Reward reward = Reward::None;
+    int amount = 0;
+};
+
+struct Dungeon {
+    uint32_t seed = 0;
+    Region region = Region::Woodfall;
+    Layout layout;
+    Geometry geometry;
+    std::vector<RoomContent> content; // parallel to layout.rooms
+};
+
+// Tile coordinate of a room's centre
+inline int CentreTile(int g) {
+    return g * kCellTiles + kCellTiles / 2;
+}
+// World coordinate of a tile's low edge; the map is centred on the origin
+inline int TileWorld(int t) {
+    return (t * kTileUnits) - (kMapTiles * kTileUnits) / 2;
+}
+
+Layout GenerateLayout(uint32_t seed, Region region);
+Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region);
+// `escalation` is 0..2 (the in-run "day"); it only ever adds enemies.
+RoomContent GenerateRoomContent(const Dungeon& d, int room, int escalation);
+// Empty string when the dungeon is completable, otherwise the reason it is not.
+std::string Validate(const Dungeon& d);
+// Retries with derived seeds until Validate passes. Deterministic for (seed, region).
+Dungeon Generate(uint32_t seed, Region region);
+
+} // namespace Roguelite

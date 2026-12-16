@@ -2,6 +2,7 @@
 #include "2s2h/resource/type/Scene.h"
 #include <ship/utils/StringHelper.h>
 #include "2s2h/GameInteractor/GameInteractor.h"
+#include "2s2h/Roguelite/Roguelite.h"
 #include <ship/resource/ResourceManager.h>
 
 extern "C" {
@@ -50,6 +51,7 @@ extern "C" void OTRPlay_SpawnScene(PlayState* play, s32 sceneId, s32 spawn) {
     scene->unk_D = 0;
     gSegments[2] = (uintptr_t)play->sceneSegment;
     OTRPlay_InitScene(play, spawn);
+    Roguelite_OverrideSceneSetup(play);
     Room_SetupFirstRoom(play, &play->roomCtx);
 }
 

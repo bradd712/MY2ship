@@ -1,0 +1,154 @@
+// Menu page (Enhancements > Roguelite) and the in-dungeon status window.
+#include "Ui.h"
+#include "Session.h"
+#include "2s2h/BenGui/BenMenu.h"
+#include "2s2h/ShipInit.hpp"
+#include <imgui.h>
+#include <random>
+
+namespace BenGui {
+extern std::shared_ptr<BenMenu> mBenMenu;
+}
+
+namespace Roguelite {
+namespace {
+
+void DrawMap(const Session& s, float cell) {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ImVec2 origin = ImGui::GetCursorScreenPos();
+    auto centre = [&](const Roguelite::Room& r) {
+        return ImVec2(origin.x + (r.gx + 0.5f) * cell, origin.y + (r.gz + 0.5f) * cell);
+    };
+    // Rooms appear once visited, plus their neighbours
+    std::vector<bool> known(s.rooms.size(), false);
+    for (const auto& l : s.dungeon.layout.links) {
+        if (s.rooms[l.a] != RoomState::Unvisited) {
+            known[l.a] = known[l.b] = true;
+        }
+        if (s.rooms[l.b] != RoomState::Unvisited) {
+            known[l.a] = known[l.b] = true;
+        }
+    }
+    for (const auto& l : s.dungeon.layout.links) {
+        if (known[l.a] && known[l.b]) {
+            draw->AddLine(centre(s.dungeon.layout.rooms[l.a]), centre(s.dungeon.layout.rooms[l.b]),
+                          IM_COL32(150, 150, 150, 255), 3.0f);
+        }
+    }
+    for (size_t i = 0; i < s.rooms.size(); i++) {
+        if (!known[i]) {
+            continue;
+        }
+        const Roguelite::Room& r = s.dungeon.layout.rooms[i];
+        ImVec2 c = centre(r);
+        float h = cell * 0.32f;
+        ImU32 color = s.rooms[i] == RoomState::Cleared ? IM_COL32(70, 140, 80, 255) : IM_COL32(80, 80, 90, 255);
+        if (s.rooms[i] == RoomState::Fighting) {
+            color = IM_COL32(190, 80, 60, 255);
+        }
+        draw->AddRectFilled(ImVec2(c.x - h, c.y - h), ImVec2(c.x + h, c.y + h), color, 3.0f);
+        const char* label = r.kind == RoomKind::Boss       ? "B"
+                            : r.kind == RoomKind::Key      ? "K"
+                            : r.kind == RoomKind::Treasure ? "T"
+                            : r.kind == RoomKind::Secret   ? "?"
+                            : r.kind == RoomKind::Rest     ? "+"
+                            : r.kind == RoomKind::Entrance ? "S"
+                                                           : "";
+        draw->AddText(ImVec2(c.x - 4, c.y - 7), IM_COL32_WHITE, label);
+    }
+    ImGui::Dummy(ImVec2(cell * kGridSize, cell * kGridSize));
+}
+
+void DrawPage() {
+    const Meta& meta = GetMeta();
+    const Session& session = GetSession();
+    ImGui::Text("Time Shards: %d   Expeditions: %d   Bosses beaten: %d", meta.timeShards, meta.expeditions,
+                meta.victories);
+    ImGui::Separator();
+
+    if (session.active) {
+        ImGui::Text("Expedition in progress. Seed %u", session.dungeon.seed);
+        DrawMap(session, 36.0f);
+        if (ImGui::Button("Abandon expedition")) {
+            RequestAbandon();
+        }
+        if (ImGui::Button("Clear stuck room")) {
+            RequestForceClear();
+        }
+        return;
+    }
+
+    static int region = 0;
+    static int seed = 0;
+    ImGui::Text("Expedition");
+    ImGui::RadioButton("Woodfall", &region, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("Snowhead", &region, 1);
+    ImGui::InputInt("Seed (0 = random)", &seed);
+    const char* blocked = StartBlockedReason();
+    ImGui::BeginDisabled(blocked[0] != '\0');
+    if (ImGui::Button("Set out")) {
+        uint32_t use = static_cast<uint32_t>(seed);
+        if (use == 0) {
+            use = std::random_device{}() % 1000000 + 1;
+        }
+        RequestStart(static_cast<Region>(region), use);
+    }
+    ImGui::EndDisabled();
+    if (blocked[0] != '\0') {
+        ImGui::TextDisabled("%s", blocked);
+    }
+
+    ImGui::Separator();
+    ImGui::Text("Clock Town upgrades (permanent)");
+    for (int i = 0; i < static_cast<int>(Unlock::Count); i++) {
+        Unlock u = static_cast<Unlock>(i);
+        const UnlockInfo& info = Info(u);
+        ImGui::PushID(i);
+        if (meta.Has(u)) {
+            ImGui::TextDisabled("Owned: %s", info.name);
+        } else {
+            ImGui::BeginDisabled(!meta.CanBuy(u));
+            if (ImGui::Button("Buy")) {
+                RequestBuy(u);
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            ImGui::Text("%s (%d) - %s", info.name, info.cost, info.description);
+        }
+        ImGui::PopID();
+    }
+}
+
+void RegisterMenu() {
+    BenGui::mBenMenu->AddSidebarEntry("Enhancements", "Roguelite", 1);
+    WidgetPath path = { "Enhancements", "Roguelite", SECTION_COLUMN_1 };
+    BenGui::mBenMenu->AddWidget(path, "Roguelite", WIDGET_CUSTOM)
+        .CustomFunction([](WidgetInfo& info) { DrawPage(); })
+        .HideInSearch(true);
+}
+
+RegisterMenuInitFunc menuInitFunc(RegisterMenu);
+
+} // namespace
+
+void HudWindow::Draw() {
+    const Session& s = GetSession();
+    if (!s.active) {
+        return;
+    }
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(view->WorkPos.x + view->WorkSize.x - 10, view->WorkPos.y + 60),
+                            ImGuiCond_Always, ImVec2(1, 0));
+    ImGui::SetNextWindowBgAlpha(0.45f);
+    if (ImGui::Begin("##RogueliteHud", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing)) {
+        static const char* days[] = { "First Day", "Second Day", "Final Day" };
+        ImGui::Text("%s", days[s.day]);
+        DrawMap(s, 26.0f);
+    }
+    ImGui::End();
+}
+
+} // namespace Roguelite

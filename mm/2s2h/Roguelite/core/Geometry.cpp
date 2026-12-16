@@ -1,0 +1,231 @@
+#include "Dungeon.h"
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+#include <tuple>
+
+namespace Roguelite {
+namespace {
+
+struct Color {
+    uint8_t r, g, b;
+};
+
+struct Palette {
+    Color floorA, floorB, corridor, wallLow, wallHigh, hazard, ice, gate, secretGate, bossFloor;
+};
+
+Palette PaletteFor(Region region) {
+    if (region == Region::Snowhead) {
+        return { { 205, 215, 228 }, { 186, 198, 216 }, { 150, 160, 180 }, { 70, 90, 130 }, { 150, 180, 215 },
+                 { 40, 70, 150 },   { 140, 210, 240 }, { 230, 190, 60 },  { 120, 140, 180 }, { 160, 150, 190 } };
+    }
+    return { { 96, 110, 62 }, { 82, 96, 54 },    { 100, 82, 56 },  { 52, 38, 28 },  { 112, 90, 60 },
+             { 120, 40, 140 }, { 140, 210, 240 }, { 230, 190, 60 }, { 92, 72, 50 },  { 104, 70, 70 } };
+}
+
+// Is the tile at offset (dx,dz) from the centre part of the room? The centre rows and columns
+// are always kept, which guarantees every doorway connects.
+bool InShape(const Room& r, int dx, int dz, int quadrant) {
+    if (std::abs(dx) > r.halfW || std::abs(dz) > r.halfD) {
+        return false;
+    }
+    if (dx == 0 || dz == 0) {
+        return true;
+    }
+    switch (r.shape) {
+        case 1:
+            return !(std::abs(dx) == r.halfW && std::abs(dz) == r.halfD);
+        case 2: {
+            int q = (dx > 0 ? 1 : 0) | (dz > 0 ? 2 : 0);
+            return q != quadrant;
+        }
+        case 3:
+            return std::abs(dx) <= 1 || std::abs(dz) <= 1;
+        case 4:
+            return !(std::abs(dx) == 2 && std::abs(dz) == 2);
+        default:
+            return true;
+    }
+}
+
+struct MeshBuilder {
+    Mesh& mesh;
+    std::map<std::tuple<int, int, int, int, int, int>, int> lookup;
+
+    int Vert(int x, int y, int z, Color c) {
+        auto key = std::make_tuple(x, y, z, c.r, c.g, c.b);
+        auto it = lookup.find(key);
+        if (it != lookup.end()) {
+            return it->second;
+        }
+        mesh.vertices.push_back({ static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(z), c.r,
+                                  c.g, c.b });
+        int idx = static_cast<int>(mesh.vertices.size()) - 1;
+        lookup[key] = idx;
+        return idx;
+    }
+
+    void Quad(int a, int b, int c, int d, bool floor, TileType type, int gate = -1) {
+        mesh.triangles.push_back({ { a, b, c }, floor, type, gate });
+        mesh.triangles.push_back({ { a, c, d }, floor, type, gate });
+    }
+
+    // Vertical quad along the edge p0->p1, facing to the right of that direction when seen from
+    // above with +x east and +z south. Gate walls get private vertices so they can be moved.
+    void Wall(int x0, int y0, int z0, int x1, int y1, int z1, int height, Color low, Color high, int gate = -1) {
+        auto v = [&](int x, int y, int z, Color c) {
+            if (gate < 0) {
+                return Vert(x, y, z, c);
+            }
+            mesh.vertices.push_back({ static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(z),
+                                      c.r, c.g, c.b });
+            return static_cast<int>(mesh.vertices.size()) - 1;
+        };
+        int a = v(x0, y0, z0, low);
+        int b = v(x1, y1, z1, low);
+        int c = v(x1, y1 + height, z1, high);
+        int d = v(x0, y0 + height, z0, high);
+        Quad(a, b, c, d, false, TileType::Floor, gate);
+    }
+};
+
+} // namespace
+
+Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
+    Geometry g;
+    g.tiles.assign(kMapTiles * kMapTiles, Tile{});
+    Rng rng = Rng::Stream(seed, 2, static_cast<uint32_t>(region));
+    const Palette pal = PaletteFor(region);
+
+    // Rooms
+    for (size_t i = 0; i < layout.rooms.size(); i++) {
+        const Room& r = layout.rooms[i];
+        int cx = CentreTile(r.gx), cz = CentreTile(r.gz);
+        int quadrant = rng.Range(0, 3);
+        for (int dz = -r.halfD; dz <= r.halfD; dz++) {
+            for (int dx = -r.halfW; dx <= r.halfW; dx++) {
+                if (!InShape(r, dx, dz, quadrant)) {
+                    continue;
+                }
+                Tile& t = g.At(cx + dx, cz + dz);
+                t.type = TileType::Floor;
+                t.room = static_cast<int16_t>(i);
+                t.h.fill(static_cast<int16_t>(r.height));
+                bool safe = dx == 0 || dz == 0 || r.kind == RoomKind::Entrance || r.kind == RoomKind::Rest;
+                if (region == Region::Snowhead && !safe && rng.Chance(35)) {
+                    t.type = TileType::Ice;
+                } else if (region == Region::Woodfall && !safe && r.kind != RoomKind::Boss && rng.Chance(14)) {
+                    t.type = TileType::Hazard;
+                }
+            }
+        }
+    }
+
+    // Corridors: two tiles wide, ramping between the two room edges
+    struct GateSpot {
+        int link;
+        bool alongX;
+        int tx, tz; // first tile after the gate line
+    };
+    std::vector<GateSpot> gates;
+    for (size_t li = 0; li < layout.links.size(); li++) {
+        const Link& link = layout.links[li];
+        const Room* a = &layout.rooms[link.a];
+        const Room* b = &layout.rooms[link.b];
+        bool alongX = a->gz == b->gz;
+        if ((alongX && a->gx > b->gx) || (!alongX && a->gz > b->gz)) {
+            std::swap(a, b);
+        }
+        int from = alongX ? CentreTile(a->gx) + a->halfW + 1 : CentreTile(a->gz) + a->halfD + 1;
+        int to = alongX ? CentreTile(b->gx) - b->halfW : CentreTile(b->gz) - b->halfD; // exclusive
+        int length = to - from;
+        int side = alongX ? CentreTile(a->gz) : CentreTile(a->gx);
+        auto heightAt = [&](int step) { return a->height + (b->height - a->height) * step / length; };
+        for (int s = 0; s < length; s++) {
+            for (int w = 0; w < 2; w++) {
+                int tx = alongX ? from + s : side + w;
+                int tz = alongX ? side + w : from + s;
+                Tile& t = g.At(tx, tz);
+                t.type = TileType::Floor;
+                t.room = -1;
+                int16_t h0 = static_cast<int16_t>(heightAt(s)), h1 = static_cast<int16_t>(heightAt(s + 1));
+                if (alongX) {
+                    t.h = { h0, h1, h1, h0 };
+                } else {
+                    t.h = { h0, h0, h1, h1 };
+                }
+            }
+        }
+        if (link.gate != GateKind::None) {
+            int mid = from + length / 2;
+            gates.push_back({ static_cast<int>(li), alongX, alongX ? mid : side, alongX ? side : mid });
+        }
+    }
+
+    // Mesh
+    MeshBuilder mb{ g.mesh, {} };
+    auto walkable = [&](int tx, int tz) {
+        return tx >= 0 && tz >= 0 && tx < kMapTiles && tz < kMapTiles && g.At(tx, tz).type != TileType::Void;
+    };
+    for (int tz = 0; tz < kMapTiles; tz++) {
+        for (int tx = 0; tx < kMapTiles; tx++) {
+            if (!walkable(tx, tz)) {
+                continue;
+            }
+            const Tile& t = g.At(tx, tz);
+            int x0 = TileWorld(tx), x1 = TileWorld(tx + 1), z0 = TileWorld(tz), z1 = TileWorld(tz + 1);
+            Color c = ((tx + tz) & 1) ? pal.floorA : pal.floorB;
+            if (t.room < 0) {
+                c = pal.corridor;
+            } else if (layout.rooms[t.room].kind == RoomKind::Boss) {
+                c = pal.bossFloor;
+            }
+            if (t.type == TileType::Ice) {
+                c = pal.ice;
+            } else if (t.type == TileType::Hazard) {
+                c = pal.hazard;
+            }
+            // Counter-clockwise from above, so the normal points up
+            mb.Quad(mb.Vert(x0, t.h[0], z0, c), mb.Vert(x0, t.h[3], z1, c), mb.Vert(x1, t.h[2], z1, c),
+                    mb.Vert(x1, t.h[1], z0, c), true, t.type);
+
+            // Walls face back into this tile
+            if (!walkable(tx, tz - 1)) { // north edge, faces +z
+                mb.Wall(x0, t.h[0], z0, x1, t.h[1], z0, kWallHeight, pal.wallLow, pal.wallHigh);
+            }
+            if (!walkable(tx, tz + 1)) { // south edge, faces -z
+                mb.Wall(x1, t.h[2], z1, x0, t.h[3], z1, kWallHeight, pal.wallLow, pal.wallHigh);
+            }
+            if (!walkable(tx - 1, tz)) { // west edge, faces +x
+                mb.Wall(x0, t.h[3], z1, x0, t.h[0], z0, kWallHeight, pal.wallLow, pal.wallHigh);
+            }
+            if (!walkable(tx + 1, tz)) { // east edge, faces -x
+                mb.Wall(x1, t.h[1], z0, x1, t.h[2], z1, kWallHeight, pal.wallLow, pal.wallHigh);
+            }
+        }
+    }
+
+    // Gates: a double sided wall across the corridor
+    for (const auto& spot : gates) {
+        int gate = static_cast<int>(g.mesh.gateLinks.size());
+        g.mesh.gateLinks.push_back(spot.link);
+        bool secret = layout.links[spot.link].gate == GateKind::Secret;
+        Color c = secret ? pal.secretGate : pal.gate;
+        Color top{ static_cast<uint8_t>(c.r / 2), static_cast<uint8_t>(c.g / 2), static_cast<uint8_t>(c.b / 2) };
+        const Tile& t = g.At(spot.tx, spot.tz);
+        int x0 = TileWorld(spot.tx), z0 = TileWorld(spot.tz);
+        if (spot.alongX) {
+            int z1 = z0 + 2 * kTileUnits, y = t.h[0];
+            mb.Wall(x0, y, z1, x0, y, z0, kWallHeight, c, top, gate);
+            mb.Wall(x0, y, z0, x0, y, z1, kWallHeight, c, top, gate);
+        } else {
+            int x1 = x0 + 2 * kTileUnits, y = t.h[0];
+            mb.Wall(x0, y, z0, x1, y, z0, kWallHeight, c, top, gate);
+            mb.Wall(x1, y, z0, x0, y, z0, kWallHeight, c, top, gate);
+        }
+    }
+    return g;
+}
+
+} // namespace Roguelite
