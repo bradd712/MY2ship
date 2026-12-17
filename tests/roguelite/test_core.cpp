@@ -1,3 +1,4 @@
+#include "Textures.h"
 #include "Dungeon.h"
 #include "Progression.h"
 #include <cstdio>
@@ -130,6 +131,15 @@ int main(int argc, char** argv) {
     }
     CHECK(BossForFloor(0) == RealBoss::None && BossForFloor(1) == RealBoss::Odolwa);
     CHECK(BossForFloor(2) == RealBoss::None && BossForFloor(3) == RealBoss::Goht);
+    for (int r = 0; r < 2; r++) {
+        for (int t = 0; t < static_cast<int>(Surface::Count); t++) {
+            Texture tex = MakeTexture(static_cast<Surface>(t), static_cast<Region>(r));
+            CHECK(tex == MakeTexture(static_cast<Surface>(t), static_cast<Region>(r)));
+        }
+    }
+    CHECK(KeeperFor(OfferKind::Item, Upgrade::RazorEdge) == Keeper::Smiths);
+    CHECK(KeeperFor(OfferKind::Item, Upgrade::BombBag) == Keeper::BombShopkeeper);
+    CHECK(KeeperFor(OfferKind::Unlock, Upgrade::Bow) == Keeper::GreatFairy);
     Meta shop;
     auto stock = CampStock(shop, 3);
     CHECK(stock.size() == 3 && stock[0] == Unlock::Heart1);

@@ -2,12 +2,17 @@
 #include "Roguelite.h"
 #include "Session.h"
 #include "Collision.h"
+#include "Npcs.h"
+#include "core/Textures.h"
 
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/BenGui/Notification.h"
 #include "2s2h/ShipInit.hpp"
 #include <libultraship/libultraship.h>
 
+#include <algorithm>
+#include <cassert>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -121,6 +126,58 @@ void SaveMeta() {
 
 // ---- rendering ---------------------------------------------------------------------------------
 
+// One fixed array per region and surface: the renderer caches textures by address
+const u8* SurfaceTexture(Region region, Surface surface) {
+    static Texture textures[2][static_cast<int>(Surface::Count)];
+    static bool made = false;
+    if (!made) {
+        for (int r = 0; r < 2; r++) {
+            for (int t = 0; t < static_cast<int>(Surface::Count); t++) {
+                textures[r][t] = MakeTexture(static_cast<Surface>(t), static_cast<Region>(r));
+            }
+        }
+        made = true;
+    }
+    return textures[static_cast<int>(region)][static_cast<int>(surface)].data();
+}
+
+Surface SurfaceOf(const Triangle& t) {
+    if (!t.floor) {
+        return Surface::Wall;
+    }
+    return t.type == TileType::Ice      ? Surface::Ice
+           : t.type == TileType::Hazard ? Surface::Hazard
+                                        : Surface::Floor;
+}
+
+// Projects a texture onto a triangle from whichever side it faces, one copy per tile
+void SetTexCoords(Vtx* corners, bool floor) {
+    int p[3][3];
+    for (int i = 0; i < 3; i++) {
+        for (int a = 0; a < 3; a++) {
+            p[i][a] = corners[i].v.ob[a];
+        }
+    }
+    int u = 0, v = 2;
+    if (!floor) {
+        int spanX = std::max({ p[0][0], p[1][0], p[2][0] }) - std::min({ p[0][0], p[1][0], p[2][0] });
+        int spanZ = std::max({ p[0][2], p[1][2], p[2][2] }) - std::min({ p[0][2], p[1][2], p[2][2] });
+        u = spanX >= spanZ ? 0 : 2;
+        v = 1;
+    }
+    // Shift by whole tiles so the fixed point coordinates cannot overflow
+    auto base = [&](int axis) {
+        int low = std::min({ p[0][axis], p[1][axis], p[2][axis] });
+        return static_cast<int>(std::floor(static_cast<float>(low) / kTileUnits)) * kTileUnits;
+    };
+    int baseU = base(u), baseV = base(v);
+    for (int i = 0; i < 3; i++) {
+        corners[i].v.tc[0] = static_cast<s16>((p[i][u] - baseU) * kTexSize * 32 / kTileUnits);
+        int down = (p[i][v] - baseV) * kTexSize * 32 / kTileUnits;
+        corners[i].v.tc[1] = static_cast<s16>(floor ? down : -down);
+    }
+}
+
 void BuildRoomModel() {
     const Mesh& mesh = session.dungeon.geometry.mesh;
     size_t gates = mesh.gates.size();
@@ -128,6 +185,7 @@ void BuildRoomModel() {
     roomVtx.reserve(mesh.triangles.size() * 3);
     roomDls.assign(gates + 1, {});
     roomEntries.assign(gates + 1, {});
+    bool textured = CVarGetInteger("gRoguelite.Textures", 1) != 0;
 
     for (size_t part = 0; part <= gates; part++) {
         int gate = static_cast<int>(part) - 1; // part 0 is the static geometry
@@ -137,42 +195,68 @@ void BuildRoomModel() {
                 tris.push_back(&t);
             }
         }
+        // Triangles sharing a texture are drawn together
+        std::stable_sort(tris.begin(), tris.end(),
+                         [](const Triangle* a, const Triangle* b) { return SurfaceOf(*a) < SurfaceOf(*b); });
         std::vector<Gfx>& dl = roomDls[part];
-        dl.resize(tris.size() * 2 + 32);
+        dl.resize(tris.size() * 2 + 128);
         Gfx* p = dl.data();
 
         gDPPipeSync(p++);
         gDPSetCycleType(p++, G_CYC_2CYCLE);
         gDPSetRenderMode(p++, G_RM_FOG_SHADE_A, G_RM_AA_ZB_OPA_SURF2);
-        gDPSetCombineMode(p++, G_CC_SHADE, G_CC_PASS2);
-        gSPTexture(p++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+        if (textured) {
+            gDPSetCombineMode(p++, G_CC_MODULATEI, G_CC_PASS2);
+            gDPSetTextureFilter(p++, G_TF_BILERP);
+            gDPSetTextureLUT(p++, G_TT_NONE);
+            gDPSetTexturePersp(p++, G_TP_PERSP);
+            gSPTexture(p++, 0xFFFF, 0xFFFF, 0, G_TX_RENDERTILE, G_ON);
+        } else {
+            gDPSetCombineMode(p++, G_CC_SHADE, G_CC_PASS2);
+            gSPTexture(p++, 0, 0, 0, G_TX_RENDERTILE, G_OFF);
+        }
         gSPClearGeometryMode(p++, G_LIGHTING | G_TEXTURE_GEN | G_CULL_FRONT);
         gSPSetGeometryMode(p++, G_ZBUFFER | G_SHADE | G_CULL_BACK | G_FOG | G_SHADING_SMOOTH);
 
-        for (size_t first = 0; first < tris.size(); first += kRoomTilesPerLoad) {
-            size_t count = std::min<size_t>(kRoomTilesPerLoad, tris.size() - first);
+        for (size_t first = 0; first < tris.size();) {
+            Surface surface = SurfaceOf(*tris[first]);
+            size_t count = 1;
+            while (count < static_cast<size_t>(kRoomTilesPerLoad) && first + count < tris.size() &&
+                   SurfaceOf(*tris[first + count]) == surface) {
+                count++;
+            }
+            if (textured && (first == 0 || SurfaceOf(*tris[first - 1]) != surface)) {
+                gDPPipeSync(p++);
+                gDPLoadTextureBlock(p++, SurfaceTexture(session.dungeon.region, surface), G_IM_FMT_I, G_IM_SIZ_8b,
+                                    kTexSize, kTexSize, 0, G_TX_WRAP, G_TX_WRAP, 5, 5, G_TX_NOLOD, G_TX_NOLOD);
+            }
             size_t base = roomVtx.size();
             for (size_t i = 0; i < count; i++) {
                 for (int corner : tris[first + i]->v) {
                     const Vertex& src = mesh.vertices[corner];
+                    // Brightened to make up for the texture's darker texels
+                    auto tint = [&](int c) { return static_cast<u8>(textured ? std::min(255, c * 5 / 4) : c); };
                     Vtx v{};
                     v.v.ob[0] = src.x;
                     v.v.ob[1] = src.y;
                     v.v.ob[2] = src.z;
-                    v.v.cn[0] = src.r;
-                    v.v.cn[1] = src.g;
-                    v.v.cn[2] = src.b;
+                    v.v.cn[0] = tint(src.r);
+                    v.v.cn[1] = tint(src.g);
+                    v.v.cn[2] = tint(src.b);
                     v.v.cn[3] = 255;
                     roomVtx.push_back(v);
                 }
+                SetTexCoords(&roomVtx[roomVtx.size() - 3], tris[first + i]->floor);
             }
             gSPVertex(p++, (uintptr_t)&roomVtx[base], count * 3, 0);
             for (size_t i = 0; i < count; i++) {
                 gSP1Triangle(p++, i * 3, i * 3 + 1, i * 3 + 2, 0);
             }
+            first += count;
         }
         gDPPipeSync(p++);
         gSPEndDisplayList(p++);
+        assert(p <= dl.data() + dl.size());
         roomEntries[part] = { dl.data(), nullptr };
     }
 
@@ -1172,6 +1256,7 @@ void OnRoomLoaded(s8 sceneId, s8 roomNum) {
 
 void RegisterRoguelite() {
     auto* gi = GameInteractor::Instance;
+    RegisterNpcs();
     gi->RegisterGameHook<GameInteractor::OnGameStateUpdate>(OnFrame);
     gi->RegisterGameHook<GameInteractor::OnSceneInit>(OnSceneInit);
     gi->RegisterGameHook<GameInteractor::OnBossDefeated>([](s16 actorId) { OnBossDefeated(); });

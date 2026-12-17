@@ -81,6 +81,16 @@ void DrawPage() {
         CVarSave();
     }
 
+    // Safety switches in case the new artwork misbehaves
+    for (auto [label, cvar] : { std::pair{ "Textured walls and floors", "gRoguelite.Textures" },
+                                std::pair{ "Shopkeepers", "gRoguelite.Shopkeepers" } }) {
+        bool on = CVarGetInteger(cvar, 1) != 0;
+        if (ImGui::Checkbox(label, &on)) {
+            CVarSetInteger(cvar, on);
+            CVarSave();
+        }
+    }
+
     if (session.active && session.newGame) {
         static int chosen = 0;
         ImGui::Text("Floor %d of %d. Run seed %u", session.floor + 1, kFloorsPerRun, session.runSeed);

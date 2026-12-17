@@ -29,6 +29,11 @@ The logo screen drops you straight into floor 1: no file select, no story, no Cl
 
 The real bosses have not been play-tested.
 
+## Looks
+- Walls and floors use simple textures generated in code (`core/Textures.cpp`).
+- The starting room has a Great Fairy. Shop and deal pads have a character matching what is sold.
+- Both can be switched off in the Roguelite menu. Neither has been seen in game yet.
+
 ## What has and has not been tested
 | Check | Result |
 |---|---|
