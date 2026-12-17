@@ -823,6 +823,27 @@ void ApplyKills(PlayState* play) {
     }
 }
 
+// Some monsters stay around after they are beaten: ChuChus reform from their puddle, and a cut
+// Deku Baba lies there as a stick to pick up. Neither may hold the doors shut.
+void SweepBeaten() {
+    for (Actor* actor : session.enemies) {
+        if (actor->init != nullptr || actor->update == nullptr || actor->colChkInfo.health != 0) {
+            continue;
+        }
+        if (actor->id == ACTOR_EN_SLIME) {
+            // Hidden means the death animation and item drop are done and it is waiting to reform
+            if (actor->draw == nullptr) {
+                Actor_Kill(actor); // counted as a kill when it is destroyed
+            }
+        } else if (actor->category != ACTORCAT_ENEMY) {
+            // Leave the leftovers in the world, but stop counting them
+            session.pendingKills.push_back({ actor->world.pos.x, actor->world.pos.y, actor->world.pos.z });
+            session.enemies.erase(actor);
+            return; // the set changed; the rest are checked next frame
+        }
+    }
+}
+
 // ---- per frame ---------------------------------------------------------------------------------
 
 void UpdateDungeon(PlayState* play) {
@@ -949,6 +970,7 @@ void OnFrame() {
     if (play->pauseCtx.state != PAUSE_STATE_OFF || play->gameOverCtx.state != GAMEOVER_INACTIVE) {
         return;
     }
+    SweepBeaten();
     ApplyKills(play);
     UpdateDungeon(play);
     if (session.active && session.fightingRoom >= 0 && session.enemies.empty()) {
