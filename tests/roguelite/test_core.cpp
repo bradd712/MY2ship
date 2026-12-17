@@ -58,7 +58,7 @@ int main(int argc, char** argv) {
                     RoomContent c = GenerateRoomContent(d, (int)i, day);
                     if (k == RoomKind::Combat || k == RoomKind::Key || k == RoomKind::Boss)
                         CHECK(!c.enemies.empty());
-                    CHECK(c.enemies.size() <= 7);
+                    CHECK(c.enemies.size() <= 9);
                 }
             }
             CHECK(shops == 1);

@@ -76,7 +76,7 @@ RoomContent GenerateRoomContent(const Dungeon& d, int room, int escalation) {
     };
     auto fill = [&](int budget) {
         std::vector<Choice> roster = Roster(d.region);
-        for (int guard = 0; budget > 0 && guard < 32 && out.enemies.size() < 6; guard++) {
+        for (int guard = 0; budget > 0 && guard < 32 && out.enemies.size() < 8; guard++) {
             const Choice& c = roster[rng.Range(0, static_cast<int>(roster.size()) - 1)];
             if (c.cost <= budget && c.minDepth <= r.depth) {
                 place(c.type, false);
@@ -84,7 +84,7 @@ RoomContent GenerateRoomContent(const Dungeon& d, int room, int escalation) {
             }
         }
     };
-    int budget = 2 + r.depth / 2 + escalation * 2;
+    int budget = 5 + r.depth / 2 + escalation * 2;
 
     switch (r.kind) {
         case RoomKind::Entrance:

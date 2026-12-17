@@ -17,6 +17,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <random>
 #include <sstream>
 
@@ -29,6 +30,7 @@ extern "C" {
 #include "overlays/actors/ovl_En_Ik/z_en_ik.h"
 #include "overlays/actors/ovl_En_Slime/z_en_slime.h"
 #include "overlays/gamestates/ovl_select/z_select.h"
+#include "overlays/actors/ovl_En_Ik/z_en_ik.h"
 #include "overlays/gamestates/ovl_title/z_title.h"
 void Sram_InitNewSave(void);
 void MapSelect_LoadGame(MapSelectState* mapSelectState, u32 entrance, s32 spawn);
@@ -70,6 +72,13 @@ int arenaFrames = 0;      // since the real boss was beaten
 int warpFrames = 0;       // since its exit appeared
 int magicTimer = 0;
 bool lentGoron = false;
+std::unordered_map<Actor*, int> wakeFrames; // monsters notice you at once for their first frames
+
+// Breadcrumbs: if the game crashes, the last line says where
+void Log(const std::string& line) {
+    std::ofstream out(Ship::Context::GetPathRelativeToAppDirectory("roguelite.log"), std::ios::app);
+    out << line << "\n";
+}
 u8 buttonBeforeLoan = ITEM_NONE;
 
 bool NewGameEnabled() {
@@ -664,6 +673,7 @@ Masks OwnedMasks() {
 }
 
 void ApplyUpgrade(PlayState* play, Upgrade got) {
+    Log(std::string("ApplyUpgrade ") + Info(got).name);
     session.upgrades.Add(got);
     auto& data = gSaveContext.save.saveInfo.playerData;
     if (got == Upgrade::HeartContainer) {
@@ -682,10 +692,12 @@ void ApplyUpgrade(PlayState* play, Upgrade got) {
     } else if (got == Upgrade::BombBag) {
         GiveLoadoutItem(play, ITEM_BOMB_BAG_20, ITEM_BOMB);
     }
-    Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
-    Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_DOWN);
-    Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_RIGHT);
-    func_80123140(play, GET_PLAYER(play)); // refresh equipment-derived player state
+    if (got == Upgrade::Bow || got == Upgrade::BombBag) {
+        Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
+        Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_DOWN);
+        Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_RIGHT);
+    }
+    Log("ApplyUpgrade sound");
     Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
     Notify(std::string(Info(got).name) + ": " + Info(got).description);
 }
@@ -730,6 +742,7 @@ void GrantReward(PlayState* play, int room) {
 }
 
 void ClearRoom(PlayState* play, int room) {
+    Log("ClearRoom " + std::to_string(room));
     session.rooms[room] = RoomState::Cleared;
     session.fightingRoom = -1;
     session.enemies.clear();
@@ -867,6 +880,8 @@ void EnterRoom(PlayState* play, int room) {
     const RoomContent& content = session.dungeon.content[room];
     LoadObjects(play);
     session.enemies.clear();
+    wakeFrames.clear();
+    Log("EnterRoom " + std::to_string(room) + " enemies " + std::to_string(content.enemies.size()));
     for (const auto& enemy : content.enemies) {
         ActorChoice choice = ActorFor(enemy.type);
         Player* player = GET_PLAYER(play);
@@ -876,6 +891,7 @@ void EnterRoom(PlayState* play, int room) {
                                    choice.params);
         if (actor != nullptr) {
             session.enemies.insert(actor);
+            wakeFrames[actor] = 0;
         }
     }
     // Shops sell an upgrade decided when you first walk in
@@ -1259,6 +1275,25 @@ void RegisterRoguelite() {
     RegisterNpcs();
     gi->RegisterGameHook<GameInteractor::OnGameStateUpdate>(OnFrame);
     gi->RegisterGameHook<GameInteractor::OnSceneInit>(OnSceneInit);
+    // Runs after the distance to Link is worked out and just before a monster acts: for its first
+    // few frames pretend Link is close, so it starts hunting instead of waiting to be approached
+    gi->RegisterGameHook<GameInteractor::ShouldActorUpdate>([](Actor* actor, bool* should) {
+        auto it = wakeFrames.find(actor);
+        if (it == wakeFrames.end() || actor->init != nullptr) {
+            return;
+        }
+        if (++it->second > 3) {
+            wakeFrames.erase(it);
+            return;
+        }
+        if (actor->xzDistToPlayer > 90.0f) {
+            actor->xzDistToPlayer = 90.0f;
+            actor->xyzDistToPlayerSq = SQ(actor->xzDistToPlayer) + SQ(actor->playerHeightRel);
+        }
+        if (actor->id == ACTOR_EN_IK) { // Iron Knuckles only wake when struck
+            reinterpret_cast<EnIk*>(actor)->colliderCylinder.base.acFlags |= AC_HIT;
+        }
+    });
     gi->RegisterGameHook<GameInteractor::OnBossDefeated>([](s16 actorId) { OnBossDefeated(); });
     gi->RegisterGameHook<GameInteractor::AfterRoomSceneCommands>(OnRoomLoaded);
     gi->RegisterGameHook<GameInteractor::OnActorDestroy>([](Actor* actor) {

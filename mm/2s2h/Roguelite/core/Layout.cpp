@@ -118,8 +118,9 @@ Layout GenerateLayout(uint32_t seed, Region region) {
         for (size_t i = 0; i < l.rooms.size(); i++) {
             Room& r = l.rooms[i];
             bool big = r.kind == RoomKind::Boss;
-            r.halfW = big ? 4 : rng.Range(2, 3);
-            r.halfD = big ? 4 : rng.Range(2, 3);
+            // Link walks slowly, so rooms are compact: mostly 5x5 tiles, sometimes a little longer
+            r.halfW = big ? 3 : (rng.Chance(25) ? 3 : 2);
+            r.halfD = big ? 3 : (rng.Chance(25) ? 3 : 2);
             r.shape = big ? 1 : rng.Range(0, 4);
             if (r.kind == RoomKind::Shop || r.kind == RoomKind::Deal) {
                 r.halfW = 3; // room for the pads
