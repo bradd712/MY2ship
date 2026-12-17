@@ -78,6 +78,9 @@ struct Meta {
     bool FromJson(const std::string& text);
 };
 
+// Up to `count` permanent upgrades that could be bought next, cheapest first
+std::vector<Unlock> CampStock(const Meta& meta, size_t count);
+
 struct RunUpgrades {
     int stacks[static_cast<int>(Upgrade::Count)] = {};
     int Get(Upgrade u) const {

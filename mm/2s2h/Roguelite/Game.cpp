@@ -12,6 +12,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <random>
 #include <sstream>
 
 extern "C" {
@@ -22,6 +23,10 @@ extern "C" {
 #include "overlays/actors/ovl_En_Firefly/z_en_firefly.h"
 #include "overlays/actors/ovl_En_Ik/z_en_ik.h"
 #include "overlays/actors/ovl_En_Slime/z_en_slime.h"
+#include "overlays/gamestates/ovl_select/z_select.h"
+#include "overlays/gamestates/ovl_title/z_title.h"
+void Sram_InitNewSave(void);
+void MapSelect_LoadGame(MapSelectState* mapSelectState, u32 entrance, s32 spawn);
 }
 
 namespace Roguelite {
@@ -53,6 +58,13 @@ struct Requests {
 
 int hazardTimer = 0;
 int victoryTimer = 0;
+bool pendingLoadout = false;
+bool pendingMusic = false;
+bool pendingRestart = false;
+
+bool NewGameEnabled() {
+    return CVarGetInteger("gRoguelite.NewGame", 1) != 0;
+}
 
 Form CurrentForm();
 void GiveLoadoutItem(PlayState* play, ItemId pickup, ItemId item);
@@ -263,6 +275,40 @@ void GiveLoadoutItem(PlayState* play, ItemId pickup, ItemId item) {
     }
 }
 
+void RefreshButtons(PlayState* play) {
+    for (int b = EQUIP_SLOT_B; b <= EQUIP_SLOT_C_RIGHT; b++) {
+        Interface_LoadItemIconImpl(play, b);
+    }
+    func_80123140(play, GET_PLAYER(play)); // refresh equipment-derived player state
+}
+
+// Puts one permanent upgrade into the current run
+void GrantUnlock(PlayState* play, Unlock u) {
+    auto& info = gSaveContext.save.saveInfo;
+    ItemId mask = u == Unlock::DekuMask    ? ITEM_MASK_DEKU
+                  : u == Unlock::GoronMask ? ITEM_MASK_GORON
+                  : u == Unlock::ZoraMask  ? ITEM_MASK_ZORA
+                                           : ITEM_NONE;
+    if (mask != ITEM_NONE) {
+        INV_CONTENT(mask) = mask;
+        for (int b = EQUIP_SLOT_C_LEFT; b <= EQUIP_SLOT_C_RIGHT; b++) {
+            if (info.equips.buttonItems[0][b] == ITEM_NONE) {
+                EquipButton(b, mask); // otherwise it can be equipped from the pause menu
+                break;
+            }
+        }
+    } else if (u == Unlock::Heart1 || u == Unlock::Heart2) {
+        info.playerData.healthCapacity += 0x10;
+        info.playerData.health += 0x10;
+    } else if (u == Unlock::StartBow) {
+        GiveLoadoutItem(play, ITEM_BOW, ITEM_BOW);
+    } else if (u == Unlock::StartBombs) {
+        GiveLoadoutItem(play, ITEM_BOMB_BAG_20, ITEM_BOMB);
+    } else if (u == Unlock::StartFairy) {
+        info.inventory.items[SLOT_BOTTLE_1] = ITEM_FAIRY;
+    }
+}
+
 void ApplyLoadout(PlayState* play) {
     auto& info = gSaveContext.save.saveInfo;
     for (auto& item : info.inventory.items) {
@@ -294,27 +340,16 @@ void ApplyLoadout(PlayState* play) {
     SET_EQUIP_VALUE(EQUIP_TYPE_SHIELD, EQUIP_VALUE_SHIELD_HERO);
     info.equips.buttonItems[0][EQUIP_SLOT_B] = ITEM_SWORD_KOKIRI;
 
-    int hearts = 3 + meta.Has(Unlock::Heart1) + meta.Has(Unlock::Heart2);
-    info.playerData.healthCapacity = info.playerData.health = hearts * 0x10;
+    info.playerData.healthCapacity = info.playerData.health = 3 * 0x10;
     info.playerData.rupees = 0;
+    // Deku, Goron and Zora abilities all draw on magic
+    info.playerData.isMagicAcquired = true;
+    info.playerData.magic = MAGIC_NORMAL_METER;
 
-    const std::pair<Unlock, ItemId> masks[] = { { Unlock::DekuMask, ITEM_MASK_DEKU },
-                                                { Unlock::GoronMask, ITEM_MASK_GORON },
-                                                { Unlock::ZoraMask, ITEM_MASK_ZORA } };
-    for (int i = 0; i < 3; i++) {
-        if (meta.Has(masks[i].first)) {
-            INV_CONTENT(masks[i].second) = masks[i].second;
-            EquipButton(EQUIP_SLOT_C_LEFT + i, masks[i].second);
+    for (int i = 0; i < static_cast<int>(Unlock::Count); i++) {
+        if (meta.Has(static_cast<Unlock>(i))) {
+            GrantUnlock(play, static_cast<Unlock>(i));
         }
-    }
-    if (meta.Has(Unlock::StartBow)) {
-        GiveLoadoutItem(play, ITEM_BOW, ITEM_BOW);
-    }
-    if (meta.Has(Unlock::StartBombs)) {
-        GiveLoadoutItem(play, ITEM_BOMB_BAG_20, ITEM_BOMB);
-    }
-    if (meta.Has(Unlock::StartFairy)) {
-        info.inventory.items[SLOT_BOTTLE_1] = ITEM_FAIRY;
     }
 }
 
@@ -339,28 +374,134 @@ const char* BlockedReason() {
     return "";
 }
 
+// The entrance pads offer whatever permanent upgrades are still to be bought
+void StockCamp() {
+    if (!session.dungeon.layout.rooms[0].camp) {
+        return;
+    }
+    std::vector<Offer> pads = OffersFor(session.dungeon.layout.rooms[0]);
+    std::vector<Unlock> stock = CampStock(meta, pads.size());
+    pads.resize(stock.size());
+    for (size_t i = 0; i < stock.size(); i++) {
+        pads[i].unlock = static_cast<int>(stock[i]);
+        pads[i].price = Info(stock[i]).cost;
+    }
+    session.dungeon.content[0].offers = pads;
+    session.offerTaken[0].assign(3, false);
+}
+
+// Replaces the current floor; run upgrades and the day count carry over
+bool LoadFloor(Dungeon dungeon) {
+    std::string why = Validate(dungeon);
+    if (!why.empty()) {
+        Notify("Could not generate a dungeon: " + why);
+        return false;
+    }
+    session.dungeon = std::move(dungeon);
+    size_t roomCount = session.dungeon.layout.rooms.size();
+    session.rooms.assign(roomCount, RoomState::Unvisited);
+    session.rooms[0] = RoomState::Cleared;
+    session.gatesOpen.assign(session.dungeon.geometry.mesh.gates.size(), false);
+    session.offerTaken.assign(roomCount, std::vector<bool>(3, false));
+    session.offerItem.assign(roomCount, std::vector<Upgrade>(3, Upgrade::RazorEdge));
+    session.enemies.clear();
+    session.pendingKills.clear();
+    session.prompt.clear();
+    session.fightingRoom = -1;
+    victoryTimer = 0;
+    hazardTimer = 0;
+    pendingMusic = true;
+    StockCamp();
+    return true;
+}
+
+uint32_t RandomSeed() {
+    return std::random_device{}() % 1000000 + 1;
+}
+
+// A new run of the standalone game, from floor 1
+bool ResetNewGameRun(uint32_t seed) {
+    session = Session{};
+    session.newGame = true;
+    session.runSeed = seed;
+    if (!LoadFloor(Generate(seed, FloorRegion(0), true))) {
+        return false;
+    }
+    session.active = true;
+    meta.expeditions++;
+    SaveMeta();
+    return true;
+}
+
+void RestartNewGame(PlayState* play, uint32_t seed, const std::string& message) {
+    if (!ResetNewGameRun(seed)) {
+        return;
+    }
+    ApplyLoadout(play);
+    play->gameOverCtx.state = GAMEOVER_INACTIVE;
+    Transition(play, ENTRANCE(GROTTOS, 0));
+    Notify(message + " Seed " + std::to_string(seed));
+}
+
+// Leaves the logo screen straight into floor 1, with no file select and no story
+void BootNewGame() {
+    LoadMeta();
+    Rand_Seed(osGetTime());
+    gSaveContext.seqId = NA_BGM_DISABLED;
+    gSaveContext.ambienceId = AMBIENCE_ID_DISABLED;
+    gSaveContext.gameMode = GAMEMODE_NORMAL;
+    Sram_InitNewSave();
+    gSaveContext.sceneLayer = 0;
+    gSaveContext.save.time = CLOCK_TIME(12, 0);
+    gSaveContext.save.day = 1;
+    gSaveContext.save.cutsceneIndex = 0;
+    gSaveContext.save.playerForm = PLAYER_FORM_HUMAN;
+    gSaveContext.save.linkAge = 0;
+    gSaveContext.save.hasTatl = true;
+    memset(gSaveContext.eventInf, 0, sizeof(gSaveContext.eventInf));
+    memset(gSaveContext.cycleSceneFlags, 0, sizeof(gSaveContext.cycleSceneFlags));
+
+    // Same route the warp point tool takes: a throwaway file number, then the debug slot
+    gSaveContext.fileNum = 0xFE;
+    MapSelect_LoadGame(reinterpret_cast<MapSelectState*>(gGameState), ENTRANCE(GROTTOS, 0), 0);
+    gSaveContext.fileNum = 0xFF;
+    GameInteractor_ExecuteOnSaveInit(gSaveContext.fileNum);
+    GameInteractor_ExecuteOnSaveLoad(gSaveContext.fileNum);
+    gSaveContext.save.entrance = ENTRANCE(GROTTOS, 0);
+
+    pendingRestart = false;
+    pendingLoadout = ResetNewGameRun(RandomSeed());
+}
+
+void NextFloor(PlayState* play) {
+    if (session.floor + 1 >= kFloorsPerRun) {
+        meta.timeShards += 25;
+        SaveMeta();
+        RestartNewGame(play, RandomSeed(), "Run complete! +25 Time Shards. A new run begins.");
+        return;
+    }
+    int floor = session.floor + 1;
+    if (!LoadFloor(Generate(FloorSeed(session.runSeed, floor), FloorRegion(floor)))) {
+        return;
+    }
+    session.floor = floor;
+    Health_ChangeBy(play, 0x140);
+    Transition(play, ENTRANCE(GROTTOS, 0));
+    Notify("Floor " + std::to_string(floor + 1) + " of " + std::to_string(kFloorsPerRun));
+}
+
+// The Clock Town way in, used when the standalone game is switched off
 void StartRun(PlayState* play, Region region, uint32_t seed) {
     if (BlockedReason()[0] != '\0') {
         return;
     }
-    Dungeon dungeon = Generate(seed, region);
-    std::string why = Validate(dungeon);
-    if (!why.empty()) {
-        Notify("Could not generate a dungeon: " + why);
+    session = Session{};
+    session.runSeed = seed;
+    if (!LoadFloor(Generate(seed, region))) {
         return;
     }
-
-    session = Session{};
-    session.dungeon = std::move(dungeon);
-    session.rooms.assign(session.dungeon.layout.rooms.size(), RoomState::Unvisited);
-    session.rooms[0] = RoomState::Cleared;
-    session.gatesOpen.assign(session.dungeon.geometry.mesh.gates.size(), false);
-    size_t roomCount = session.dungeon.layout.rooms.size();
-    session.offerTaken.assign(roomCount, std::vector<bool>(3, false));
-    session.offerItem.assign(roomCount, std::vector<Upgrade>(3, Upgrade::RazorEdge));
     snapshot = std::make_unique<Save>(gSaveContext.save);
     session.active = true;
-    victoryTimer = 0;
 
     meta.expeditions++;
     SaveMeta();
@@ -480,7 +621,7 @@ void GrantReward(PlayState* play, int room) {
             SaveMeta();
             Audio_PlayFanfare(NA_BGM_CLEAR_EVENT);
             Notify("Boss defeated! +" + std::to_string(content.amount) + " Time Shards");
-            victoryTimer = 20 * 6; // about six seconds of game frames
+            victoryTimer = 20 * (session.newGame ? 4 : 6); // seconds of game frames
             break;
         case Reward::Upgrade: {
             Rng rng = Rng::Stream(session.dungeon.seed, 4, room);
@@ -508,8 +649,9 @@ void ClearRoom(PlayState* play, int room) {
 }
 
 void EnterRoom(PlayState* play, int room) {
-    // Later "days" add enemies to rooms that have not been visited yet
-    session.dungeon.content[room] = GenerateRoomContent(session.dungeon, room, session.day);
+    // Deeper floors and later "days" add enemies to rooms that have not been visited yet
+    session.dungeon.content[room] =
+        GenerateRoomContent(session.dungeon, room, Escalation(session.floor, session.day));
     const RoomContent& content = session.dungeon.content[room];
     LoadObjects(play);
     session.enemies.clear();
@@ -581,15 +723,37 @@ void UseOffer(PlayState* play, int room, size_t index, bool buy) {
             possible = session.upgrades.CanTake(item);
             name = std::string("Happy Mask Salesman: ") + Info(item).name + ", " + Info(item).description;
             break;
+        case OfferKind::Unlock: {
+            const UnlockInfo& info = Info(static_cast<Unlock>(offer.unlock));
+            name = std::string(info.name) + ": " + info.description;
+            break;
+        }
     }
     std::string price = offer.heartPrice ? "costs 1 heart container" : std::to_string(offer.price) + " rupees";
     bool affordable = offer.heartPrice ? data.healthCapacity >= 0x20
                                        : data.rupees + gSaveContext.rupeeAccumulator >= offer.price;
+    if (offer.kind == OfferKind::Unlock) {
+        price = std::to_string(offer.price) + " Time Shards, you have " + std::to_string(meta.timeShards);
+        affordable = meta.CanBuy(static_cast<Unlock>(offer.unlock));
+    }
     session.prompt = name + "  (" + price + ")" +
                      (!possible     ? " - not needed"
                       : !affordable ? " - you cannot afford it"
                                     : " - press A");
     if (!buy || !possible || !affordable) {
+        return;
+    }
+
+    if (offer.kind == OfferKind::Unlock) {
+        Unlock u = static_cast<Unlock>(offer.unlock);
+        if (meta.Buy(u)) {
+            SaveMeta();
+            GrantUnlock(play, u);
+            RefreshButtons(play);
+            Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
+            Notify(std::string("Unlocked for good: ") + Info(u).name);
+            StockCamp(); // replaces `offer`
+        }
         return;
     }
 
@@ -624,12 +788,13 @@ void UpdatePads(PlayState* play, const Tile* tile) {
     Player* player = GET_PLAYER(play);
     int tx = static_cast<int>((player->actor.world.pos.x - TileWorld(0)) / kTileUnits);
     int tz = static_cast<int>((player->actor.world.pos.z - TileWorld(0)) / kTileUnits);
-    const auto& offers = session.dungeon.content[room].offers;
+    const auto& offers = session.dungeon.content[room].offers; // UseOffer may restock it
     for (size_t i = 0; i < offers.size(); i++) {
         if (offers[i].tx == tx && offers[i].tz == tz && !session.offerTaken[room][i]) {
             bool buy = CHECK_BTN_ALL(play->state.input[0].press.button, BTN_A) &&
                        fabsf(player->actor.speed) < 1.0f;
             UseOffer(play, room, i, buy);
+            break;
         }
     }
 }
@@ -675,7 +840,11 @@ void UpdateDungeon(PlayState* play) {
 
     if (victoryTimer > 0) {
         if (--victoryTimer == 0) {
-            ReturnToTown(play, "Expedition complete.");
+            if (session.newGame) {
+                NextFloor(play);
+            } else {
+                ReturnToTown(play, "Expedition complete.");
+            }
         }
         return;
     }
@@ -714,7 +883,7 @@ void OnFrame() {
     if (play == nullptr) {
         return;
     }
-    if (requests.start) {
+    if (requests.start && !(session.active && session.newGame)) {
         StartRun(play, requests.start->first, requests.start->second);
         requests.start.reset();
     }
@@ -724,16 +893,48 @@ void OnFrame() {
     }
     if (requests.abandon) {
         requests.abandon = false;
-        ReturnToTown(play, "Expedition abandoned.");
-        return;
+        if (session.newGame) {
+            pendingRestart = true;
+        } else {
+            ReturnToTown(play, "Expedition abandoned.");
+            return;
+        }
     }
     // Death: end the run once Link has fallen. A bottled fairy revives him first, as usual.
     if (play->gameOverCtx.state == GAMEOVER_DEATH_FADE_OUT) {
-        ReturnToTown(play, "You fell. Time Shards and unlocks are safe.");
+        if (session.newGame) {
+            RestartNewGame(play, RandomSeed(), "You fell. A new run begins.");
+        } else {
+            ReturnToTown(play, "You fell. Time Shards and unlocks are safe.");
+        }
         return;
     }
-    if (play->sceneId != kHostScene || play->transitionTrigger != TRANS_TRIGGER_OFF) {
+    if (play->transitionTrigger != TRANS_TRIGGER_OFF) {
         return;
+    }
+    if (session.newGame) {
+        uint32_t chosen = requests.start ? requests.start->second : 0;
+        requests.start.reset();
+        if (chosen || pendingRestart) {
+            pendingRestart = false;
+            RestartNewGame(play, chosen ? chosen : RandomSeed(), "A new run begins.");
+            return;
+        }
+    }
+    if (play->sceneId != kHostScene) {
+        return;
+    }
+    if (pendingLoadout) {
+        pendingLoadout = false;
+        ApplyLoadout(play);
+        RefreshButtons(play);
+        Notify("Seed " + std::to_string(session.runSeed) + ". Spend Time Shards on the gold pads.");
+    }
+    if (pendingMusic && play->transitionMode == TRANS_MODE_OFF) {
+        pendingMusic = false;
+        SEQCMD_PLAY_SEQUENCE(SEQ_PLAYER_BGM_MAIN, 0,
+                             session.dungeon.region == Region::Woodfall ? NA_BGM_WOODFALL_TEMPLE
+                                                                        : NA_BGM_SNOWHEAD_TEMPLE);
     }
     if (requests.forceClear) {
         requests.forceClear = false;
@@ -760,7 +961,11 @@ void OnSceneInit(s8 sceneId, s8 spawnNum) {
         return;
     }
     if (sceneId != kHostScene) {
-        EndRun("You left the dungeon; the expedition is over.");
+        if (session.newGame) {
+            pendingRestart = true; // there is nowhere else to be
+        } else {
+            EndRun("You left the dungeon; the expedition is over.");
+        }
         return;
     }
     RespawnData& respawn = gSaveContext.respawn[RESPAWN_MODE_DOWN];
@@ -811,7 +1016,18 @@ void RegisterRoguelite() {
         }
     });
     // Song of Time or a save reload during a run would persist temporary items: end the run first
-    gi->RegisterGameHook<GameInteractor::BeforeEndOfCycleSave>([]() { EndRun("Time rewound; expedition lost."); });
+    gi->RegisterGameHook<GameInteractor::BeforeEndOfCycleSave>([]() {
+        if (session.newGame) {
+            pendingRestart = true;
+        } else {
+            EndRun("Time rewound; expedition lost.");
+        }
+    });
+    gi->RegisterGameHook<GameInteractor::OnConsoleLogoUpdate>([]() {
+        if (NewGameEnabled() && reinterpret_cast<ConsoleLogoState*>(gGameState)->exit) {
+            BootNewGame();
+        }
+    });
     gi->RegisterGameHook<GameInteractor::OnSaveLoad>([](s16 fileNum) {
         session.active = false;
         snapshot.reset();

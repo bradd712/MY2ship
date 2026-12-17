@@ -17,6 +17,15 @@ Zelda fights are slower than Isaac's, so prefer fewer, better rooms over more of
 
 Built on 2Ship2Harkinian commit `99a989d7a`, branch `roguelite`.
 
+## New game mode (on by default)
+The logo screen drops you straight into floor 1: no file select, no story, no Clock Town.
+- A run is 4 floors (2 Woodfall, 2 Snowhead), each with a boss. Upgrades and rupees carry between floors.
+- Dying starts a new run at once. Beating floor 4 pays 25 bonus Time Shards and starts a new run.
+- The first room of floor 1 has three gold pads that sell permanent upgrades for Time Shards.
+- F1, Enhancements > Roguelite: give up, replay a seed, or switch the mode off to play the original game.
+
+Not yet play-tested in this mode.
+
 ## What has and has not been tested
 | Check | Result |
 |---|---|

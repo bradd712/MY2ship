@@ -75,6 +75,29 @@ void DrawPage() {
                 meta.victories);
     ImGui::Separator();
 
+    bool newGame = CVarGetInteger("gRoguelite.NewGame", 1) != 0;
+    if (ImGui::Checkbox("New game mode: start straight into runs (applies after restarting)", &newGame)) {
+        CVarSetInteger("gRoguelite.NewGame", newGame);
+        CVarSave();
+    }
+
+    if (session.active && session.newGame) {
+        static int chosen = 0;
+        ImGui::Text("Floor %d of %d. Run seed %u", session.floor + 1, kFloorsPerRun, session.runSeed);
+        DrawMap(session, 36.0f);
+        if (ImGui::Button("Give up and start a new run")) {
+            RequestAbandon();
+        }
+        if (ImGui::Button("Clear stuck room")) {
+            RequestForceClear();
+        }
+        ImGui::InputInt("Seed", &chosen);
+        if (ImGui::Button("Start this seed") && chosen > 0) {
+            RequestStart(Region::Woodfall, static_cast<uint32_t>(chosen));
+        }
+        return;
+    }
+
     if (session.active) {
         ImGui::Text("Expedition in progress. Seed %u", session.dungeon.seed);
         DrawMap(session, 36.0f);
@@ -154,6 +177,11 @@ void HudWindow::Draw() {
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
                          ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing)) {
         static const char* days[] = { "First Day", "Second Day", "Final Day" };
+        if (s.newGame) {
+            ImGui::Text("Floor %d/%d  %s", s.floor + 1, kFloorsPerRun,
+                        s.dungeon.region == Region::Woodfall ? "Woodfall" : "Snowhead");
+            ImGui::Text("Time Shards: %d", GetMeta().timeShards);
+        }
         ImGui::Text("%s", days[s.day]);
         DrawMap(s, 26.0f);
     }

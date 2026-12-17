@@ -25,6 +25,7 @@ struct Room {
     int halfW = 3, halfD = 3; // room spans [-half, +half] tiles around its centre
     int shape = 0;          // 0 rect, 1 cut corners, 2 L, 3 cross, 4 pillared
     int height = 0;         // floor height in world units
+    bool camp = false;      // entrance with pads for permanent upgrades
 };
 
 struct Link {
@@ -95,7 +96,7 @@ struct EnemySpawn {
 
 enum class Reward { None, Upgrade, Heal, Rupees, TimeShards, Victory };
 
-enum class OfferKind { Heal, Bombs, Item, FairyDeal, SalesmanDeal };
+enum class OfferKind { Heal, Bombs, Item, FairyDeal, SalesmanDeal, Unlock };
 
 // Something on a floor pad that the player can pay for
 struct Offer {
@@ -103,6 +104,7 @@ struct Offer {
     int price;      // rupees
     int heartPrice; // heart containers
     int tx, tz;     // pad tile
+    int unlock = -1; // for OfferKind::Unlock, priced in Time Shards
 };
 
 struct RoomContent {
@@ -119,6 +121,20 @@ struct Dungeon {
     Geometry geometry;
     std::vector<RoomContent> content; // parallel to layout.rooms
 };
+
+// A run is several floors, two per region, each with its own boss
+constexpr int kFloorsPerRun = 4;
+inline Region FloorRegion(int floor) {
+    return floor < kFloorsPerRun / 2 ? Region::Woodfall : Region::Snowhead;
+}
+inline uint32_t FloorSeed(uint32_t runSeed, int floor) {
+    return runSeed + static_cast<uint32_t>(floor) * 0x632BE59Bu;
+}
+// Deeper floors and later "days" both add monsters
+inline int Escalation(int floor, int day) {
+    int e = day + floor / 2;
+    return e > 2 ? 2 : e;
+}
 
 // Tile coordinate of a room's centre
 inline int CentreTile(int g) {
@@ -139,6 +155,6 @@ RoomContent GenerateRoomContent(const Dungeon& d, int room, int escalation);
 // Empty string when the dungeon is completable, otherwise the reason it is not.
 std::string Validate(const Dungeon& d);
 // Retries with derived seeds until Validate passes. Deterministic for (seed, region).
-Dungeon Generate(uint32_t seed, Region region);
+Dungeon Generate(uint32_t seed, Region region, bool camp = false);
 
 } // namespace Roguelite

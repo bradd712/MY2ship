@@ -117,7 +117,7 @@ std::string Validate(const Dungeon& d) {
     return "";
 }
 
-Dungeon Generate(uint32_t seed, Region region) {
+Dungeon Generate(uint32_t seed, Region region, bool camp) {
     Dungeon d;
     for (uint32_t attempt = 0; attempt < 32; attempt++) {
         uint32_t derived = seed + attempt * 0x9E3779B9u;
@@ -127,6 +127,7 @@ Dungeon Generate(uint32_t seed, Region region) {
         if (d.layout.rooms.empty()) {
             continue;
         }
+        d.layout.rooms[0].camp = camp;
         d.geometry = GenerateGeometry(d.layout, derived, region);
         if (Validate(d).empty()) {
             break;

@@ -18,6 +18,9 @@ struct Vec3 {
 
 struct Session {
     bool active = false;
+    bool newGame = false; // booted straight into runs; there is no save to return to
+    int floor = 0;
+    uint32_t runSeed = 0;
     Dungeon dungeon;
     RunUpgrades upgrades;
     std::vector<RoomState> rooms;

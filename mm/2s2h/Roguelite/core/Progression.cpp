@@ -1,4 +1,5 @@
 #include "Progression.h"
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
 namespace Roguelite {
@@ -52,6 +53,22 @@ bool Meta::Buy(Unlock u) {
     timeShards -= Info(u).cost;
     unlocked[static_cast<int>(u)] = true;
     return true;
+}
+
+std::vector<Unlock> CampStock(const Meta& meta, size_t count) {
+    std::vector<Unlock> stock;
+    for (int i = 0; i < static_cast<int>(Unlock::Count); i++) {
+        Unlock u = static_cast<Unlock>(i);
+        int needed = Info(u).requires_;
+        if (!meta.Has(u) && (needed < 0 || meta.unlocked[needed])) {
+            stock.push_back(u);
+        }
+    }
+    std::stable_sort(stock.begin(), stock.end(), [](Unlock a, Unlock b) { return Info(a).cost < Info(b).cost; });
+    if (stock.size() > count) {
+        stock.resize(count);
+    }
+    return stock;
 }
 
 std::string Meta::ToJson() const {

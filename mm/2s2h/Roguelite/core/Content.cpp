@@ -44,6 +44,11 @@ std::vector<Choice> Roster(Region region) {
 
 std::vector<Offer> OffersFor(const Room& r) {
     int cx = CentreTile(r.gx), cz = CentreTile(r.gz) - 1;
+    if (r.camp) { // what each pad sells depends on what is already owned
+        return { { OfferKind::Unlock, 0, 0, cx - 2, cz },
+                 { OfferKind::Unlock, 0, 0, cx, cz },
+                 { OfferKind::Unlock, 0, 0, cx + 2, cz } };
+    }
     if (r.kind == RoomKind::Shop) {
         return { { OfferKind::Heal, 20, 0, cx - 2, cz },
                  { OfferKind::Item, 40, 0, cx, cz },

@@ -125,6 +125,10 @@ Layout GenerateLayout(uint32_t seed, Region region) {
                 r.halfW = 3; // room for the pads
                 r.shape = 0;
             }
+            if (r.kind == RoomKind::Entrance) {
+                r.halfW = r.halfD = 3;
+                r.shape = 0;
+            }
         }
         // Links are created parent-first, so parents already have their height. Corridors are at
         // least 2 tiles (400 units) long, which keeps a 180 unit climb walkable.

@@ -113,6 +113,32 @@ int main(int argc, char** argv) {
     CHECK(skin.AdjustDamageTaken(0) == 0 && cursed.AdjustDamageTaken(8) == 8); // healing untouched
     CHECK(DayForSeconds(0) == 0 && DayForSeconds(100000) == 2);
 
+    // Standalone runs: floors, camp pads and what they sell
+    CHECK(FloorRegion(0) == Region::Woodfall && FloorRegion(kFloorsPerRun - 1) == Region::Snowhead);
+    CHECK(Escalation(0, 0) == 0 && Escalation(3, 0) == 1 && Escalation(3, 2) == 2);
+    for (uint32_t s = 1; s <= 500; s++) {
+        for (int floor = 0; floor < kFloorsPerRun; floor++) {
+            Dungeon d = Generate(FloorSeed(s, floor), FloorRegion(floor), floor == 0);
+            CHECK(Validate(d).empty());
+            auto pads = OffersFor(d.layout.rooms[0]);
+            CHECK(pads.size() == (floor == 0 ? 3u : 0u));
+            for (const auto& p : pads) {
+                CHECK(d.geometry.At(p.tx, p.tz).room == 0);
+                CHECK(d.geometry.At(p.tx, p.tz).type == TileType::Floor);
+            }
+        }
+    }
+    Meta shop;
+    auto stock = CampStock(shop, 3);
+    CHECK(stock.size() == 3 && stock[0] == Unlock::Heart1);
+    for (Unlock item : stock) {
+        CHECK(item != Unlock::Heart2);
+    }
+    for (bool& owned : shop.unlocked) {
+        owned = true;
+    }
+    CHECK(CampStock(shop, 3).empty());
+
     std::printf("%d seeds x 2 regions: max %zu vertices, %zu triangles, %zu distinct room counts, %d failures\n",
                 seeds, maxV, maxT, roomCounts.size(), failures);
     return failures != 0;
