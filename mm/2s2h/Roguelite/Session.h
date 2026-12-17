@@ -21,6 +21,8 @@ struct Session {
     bool newGame = false; // booted straight into runs; there is no save to return to
     int floor = 0;
     uint32_t runSeed = 0;
+    RealBoss arena = RealBoss::None; // set while in an original boss room
+    bool bossBeaten = false;
     Dungeon dungeon;
     RunUpgrades upgrades;
     std::vector<RoomState> rooms;

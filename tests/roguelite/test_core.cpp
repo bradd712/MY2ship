@@ -128,6 +128,8 @@ int main(int argc, char** argv) {
             }
         }
     }
+    CHECK(BossForFloor(0) == RealBoss::None && BossForFloor(1) == RealBoss::Odolwa);
+    CHECK(BossForFloor(2) == RealBoss::None && BossForFloor(3) == RealBoss::Goht);
     Meta shop;
     auto stock = CampStock(shop, 3);
     CHECK(stock.size() == 3 && stock[0] == Unlock::Heart1);

@@ -136,6 +136,14 @@ inline int Escalation(int floor, int day) {
     return e > 2 ? 2 : e;
 }
 
+// The last floor of each region ends in that temple's own boss, fought in its original room
+enum class RealBoss { None, Odolwa, Goht };
+inline RealBoss BossForFloor(int floor) {
+    return floor == kFloorsPerRun / 2 - 1 ? RealBoss::Odolwa
+           : floor == kFloorsPerRun - 1   ? RealBoss::Goht
+                                          : RealBoss::None;
+}
+
 // Tile coordinate of a room's centre
 inline int CentreTile(int g) {
     return g * kCellTiles + kCellTiles / 2;

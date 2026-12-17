@@ -24,7 +24,10 @@ The logo screen drops you straight into floor 1: no file select, no story, no Cl
 - The first room of floor 1 has three gold pads that sell permanent upgrades for Time Shards.
 - F1, Enhancements > Roguelite: give up, replay a seed, or switch the mode off to play the original game.
 
-Not yet play-tested in this mode.
+- Floor 2 ends with Odolwa and floor 4 with Goht, in their original rooms. Goht's floor lends the Goron Mask (C-Left).
+- "Clear stuck room" also skips a boss that misbehaves.
+
+The real bosses have not been play-tested.
 
 ## What has and has not been tested
 | Check | Result |

@@ -61,6 +61,11 @@ int victoryTimer = 0;
 bool pendingLoadout = false;
 bool pendingMusic = false;
 bool pendingRestart = false;
+int arenaFrames = 0;      // since the real boss was beaten
+int warpFrames = 0;       // since its exit appeared
+int magicTimer = 0;
+bool lentGoron = false;
+u8 buttonBeforeLoan = ITEM_NONE;
 
 bool NewGameEnabled() {
     return CVarGetInteger("gRoguelite.NewGame", 1) != 0;
@@ -68,6 +73,8 @@ bool NewGameEnabled() {
 
 Form CurrentForm();
 void GiveLoadoutItem(PlayState* play, ItemId pickup, ItemId item);
+void EquipButton(int button, ItemId item);
+void NextFloor(PlayState* play);
 
 void Notify(const std::string& message) {
     Notification::Emit({ .message = message, .remainingTime = 6.0f });
@@ -408,6 +415,8 @@ bool LoadFloor(Dungeon dungeon) {
     session.pendingKills.clear();
     session.prompt.clear();
     session.fightingRoom = -1;
+    session.arena = RealBoss::None;
+    session.bossBeaten = false;
     victoryTimer = 0;
     hazardTimer = 0;
     pendingMusic = true;
@@ -648,7 +657,126 @@ void ClearRoom(PlayState* play, int room) {
     }
 }
 
+// ---- original boss rooms -----------------------------------------------------------------------
+
+u16 ArenaEntrance(RealBoss boss) {
+    return boss == RealBoss::Odolwa ? ENTRANCE(ODOLWAS_LAIR, 0) : ENTRANCE(GOHTS_LAIR, 0);
+}
+
+s16 ArenaScene(RealBoss boss) {
+    return boss == RealBoss::Odolwa ? SCENE_MITURIN_BS : SCENE_HAKUGIN_BS;
+}
+
+// Lends whatever the fight is built around, so that no run can become unwinnable
+void LendForBoss(PlayState* play, RealBoss boss) {
+    auto& info = gSaveContext.save.saveInfo;
+    info.playerData.magic = MAGIC_NORMAL_METER;
+    lentGoron = false;
+    if (boss != RealBoss::Goht) {
+        return;
+    }
+    if (INV_CONTENT(ITEM_MASK_GORON) != ITEM_MASK_GORON) {
+        lentGoron = true;
+        INV_CONTENT(ITEM_MASK_GORON) = ITEM_MASK_GORON;
+    }
+    bool equipped = false;
+    for (int b = EQUIP_SLOT_C_LEFT; b <= EQUIP_SLOT_C_RIGHT; b++) {
+        equipped |= info.equips.buttonItems[0][b] == ITEM_MASK_GORON;
+    }
+    buttonBeforeLoan = ITEM_NONE;
+    if (!equipped) {
+        buttonBeforeLoan = info.equips.buttonItems[0][EQUIP_SLOT_C_LEFT];
+        EquipButton(EQUIP_SLOT_C_LEFT, ITEM_MASK_GORON);
+        Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
+    }
+    Notify("The mountain lends you the Goron Mask. Press C-Left.");
+}
+
+void ReturnLoans(PlayState* play) {
+    auto& info = gSaveContext.save.saveInfo;
+    if (info.equips.buttonItems[0][EQUIP_SLOT_C_LEFT] == ITEM_MASK_GORON && (lentGoron || buttonBeforeLoan != ITEM_NONE)) {
+        EquipButton(EQUIP_SLOT_C_LEFT, static_cast<ItemId>(buttonBeforeLoan));
+        Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
+    }
+    if (lentGoron) {
+        INV_CONTENT(ITEM_MASK_GORON) = ITEM_NONE;
+        lentGoron = false;
+    }
+    buttonBeforeLoan = ITEM_NONE;
+    gSaveContext.save.playerForm = PLAYER_FORM_HUMAN; // takes effect when the next floor loads
+    gSaveContext.save.equippedMask = PLAYER_MASK_NONE;
+}
+
+void EnterArena(PlayState* play, RealBoss boss) {
+    session.arena = boss;
+    session.bossBeaten = false;
+    arenaFrames = warpFrames = magicTimer = 0;
+    pendingMusic = false; // the boss room brings its own
+    // The boss must be alive again, and its long introduction is skipped
+    CLEAR_WEEKEVENTREG(WEEKEVENTREG_CLEARED_WOODFALL_TEMPLE);
+    CLEAR_WEEKEVENTREG(WEEKEVENTREG_CLEARED_SNOWHEAD_TEMPLE);
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_ODOLWA);
+    SET_EVENTINF(EVENTINF_INTRO_CS_WATCHED_GOHT);
+    memset(gSaveContext.cycleSceneFlags, 0, sizeof(gSaveContext.cycleSceneFlags));
+    memset(gSaveContext.save.saveInfo.permanentSceneFlags, 0,
+           sizeof(gSaveContext.save.saveInfo.permanentSceneFlags));
+    LendForBoss(play, boss);
+    Transition(play, ArenaEntrance(boss));
+}
+
+void OnBossDefeated() {
+    if (!session.active || session.arena == RealBoss::None || session.bossBeaten) {
+        return;
+    }
+    session.bossBeaten = true;
+    int reward = session.dungeon.content[session.dungeon.layout.boss].amount;
+    meta.timeShards += reward;
+    meta.victories++;
+    SaveMeta();
+    Notify("Boss defeated! +" + std::to_string(reward) + " Time Shards");
+}
+
+void LeaveArena(PlayState* play) {
+    ReturnLoans(play);
+    NextFloor(play);
+}
+
+bool ExitHasAppeared(PlayState* play) {
+    for (int category = 0; category < ACTORCAT_MAX; category++) {
+        for (Actor* a = play->actorCtx.actorLists[category].first; a != nullptr; a = a->next) {
+            if (a->id == ACTOR_DOOR_WARP1) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void UpdateArena(PlayState* play) {
+    gSaveContext.save.time = CLOCK_TIME(12, 0);
+    if (!session.bossBeaten) {
+        // Keep magic obtainable so a lent mask never runs dry
+        if (gSaveContext.save.saveInfo.playerData.magic < 8 && ++magicTimer >= 20 * 8) {
+            magicTimer = 0;
+            Item_DropCollectible(play, &GET_PLAYER(play)->actor.world.pos, ITEM00_MAGIC_JAR_BIG);
+        }
+        return;
+    }
+    // Move on a few seconds after the exit appears (time to take the heart), or after a minute
+    if (ExitHasAppeared(play)) {
+        warpFrames++;
+    }
+    if (++arenaFrames >= 20 * 60 || warpFrames >= 20 * 8) {
+        LeaveArena(play);
+    }
+}
+
 void EnterRoom(PlayState* play, int room) {
+    if (session.newGame && room == session.dungeon.layout.boss && BossForFloor(session.floor) != RealBoss::None) {
+        session.rooms[room] = RoomState::Fighting;
+        EnterArena(play, BossForFloor(session.floor));
+        return;
+    }
     // Deeper floors and later "days" add enemies to rooms that have not been visited yet
     session.dungeon.content[room] =
         GenerateRoomContent(session.dungeon, room, Escalation(session.floor, session.day));
@@ -931,6 +1059,11 @@ void OnFrame() {
         return;
     }
     if (play->transitionTrigger != TRANS_TRIGGER_OFF) {
+        // The boss room's blue warp would lead into the story: send it to the next floor instead
+        if (session.arena != RealBoss::None && session.bossBeaten && play->sceneId == ArenaScene(session.arena) &&
+            play->nextEntrance != ENTRANCE(GROTTOS, 0)) {
+            LeaveArena(play);
+        }
         return;
     }
     if (session.newGame) {
@@ -941,6 +1074,15 @@ void OnFrame() {
             RestartNewGame(play, chosen ? chosen : RandomSeed(), "A new run begins.");
             return;
         }
+    }
+    if (session.arena != RealBoss::None && play->sceneId == ArenaScene(session.arena)) {
+        if (requests.forceClear) { // escape hatch: skip a boss that misbehaves
+            requests.forceClear = false;
+            LeaveArena(play);
+        } else if (play->pauseCtx.state == PAUSE_STATE_OFF && play->gameOverCtx.state == GAMEOVER_INACTIVE) {
+            UpdateArena(play);
+        }
+        return;
     }
     if (play->sceneId != kHostScene) {
         return;
@@ -980,6 +1122,9 @@ void OnFrame() {
 
 void OnSceneInit(s8 sceneId, s8 spawnNum) {
     if (!session.active) {
+        return;
+    }
+    if (session.arena != RealBoss::None && sceneId == ArenaScene(session.arena)) {
         return;
     }
     if (sceneId != kHostScene) {
@@ -1029,6 +1174,7 @@ void RegisterRoguelite() {
     auto* gi = GameInteractor::Instance;
     gi->RegisterGameHook<GameInteractor::OnGameStateUpdate>(OnFrame);
     gi->RegisterGameHook<GameInteractor::OnSceneInit>(OnSceneInit);
+    gi->RegisterGameHook<GameInteractor::OnBossDefeated>([](s16 actorId) { OnBossDefeated(); });
     gi->RegisterGameHook<GameInteractor::AfterRoomSceneCommands>(OnRoomLoaded);
     gi->RegisterGameHook<GameInteractor::OnActorDestroy>([](Actor* actor) {
         if (session.enemies.erase(actor) && session.active && gPlayState != nullptr &&
