@@ -160,3 +160,14 @@ Upstream files changed (a few lines each):
 - Crash fix: fanfares were played as `NA_BGM_GET_ITEM | 0x900`. This port uses 16-bit sequence ids, and
   upstream removed that flag elsewhere (see the BENTODO notes in En_Box); with it, every upgrade, shop
   purchase and unlock played an invalid sequence.
+
+## Room looks, compact shops and the floor-complete crash
+
+- Shops and deal rooms are 5x5 tiles, just wide enough for their three pads. Special rooms have their own
+  palettes (Shop: warm planks with a red runner; Deal: crimson and black; Fairy fountains and the camp: pale
+  marble with a teal runner and a floating Great Fairy; Treasure: gold; Secret: teal) and pillars in their
+  corners. Boss rooms and every other fight room get corner pillars too. Pillars only stand in corner tiles,
+  which are never doorways, pads, keepers or enemy spots (tests: 5000 seeds, 200 seeds of collision probes).
+- Floor change: the next floor used to be swapped in immediately while the old scene was still fading out,
+  and the boss-room exit timer kept firing every frame of the fade. The new floor is now installed only when
+  the new scene starts loading, and no run logic runs in a scene that is already being left.

@@ -86,7 +86,7 @@ static void Probe(Region region, uint32_t seed) {
     doors(true); // as the game does once the room has loaded
 
     auto walkable = [&](int x, int z) {
-        return x >= 0 && z >= 0 && x < kMapTiles && z < kMapTiles && d.geometry.At(x, z).type != TileType::Void;
+        return x >= 0 && z >= 0 && x < kMapTiles && z < kMapTiles && d.geometry.At(x, z).type != TileType::Void && !d.geometry.At(x, z).pillar;
     };
     for (int tz = 0; tz < kMapTiles; tz++) {
         for (int tx = 0; tx < kMapTiles; tx++) {

@@ -25,6 +25,55 @@ Palette PaletteFor(Region region) {
              { 120, 40, 140 }, { 140, 210, 240 }, { 230, 190, 60 }, { 150, 40, 30 }, { 104, 70, 70 },  { 210, 170, 60 } };
 }
 
+// How a room is dressed. Special rooms get their own colours, a carpet along the doorways and pillars.
+struct RoomStyle {
+    Color floorA, floorB, carpet, wallLow, wallHigh, pillarLow, pillarHigh;
+    bool carpetOn = false;
+    bool pillars = false;
+    bool backCornersOnly = false; // pads and keepers stand along the front wall
+};
+
+RoomStyle StyleFor(const Room& r, int index, const Palette& pal) {
+    RoomStyle s{ pal.floorA, pal.floorB, pal.floorA, pal.wallLow, pal.wallHigh, pal.wallLow, pal.wallHigh };
+    if (r.camp || r.kind == RoomKind::Rest) { // Great Fairy fountain: pale marble and violet stone
+        s = { { 222, 190, 222 }, { 204, 170, 210 }, { 120, 205, 215 }, { 120, 70, 150 }, { 226, 180, 236 },
+              { 235, 225, 245 }, { 255, 245, 255 } };
+        s.carpetOn = s.pillars = true;
+        return s;
+    }
+    switch (r.kind) {
+        case RoomKind::Shop: // warm planks, a red runner, wooden posts
+            s = { { 158, 108, 60 }, { 138, 92, 48 }, { 150, 40, 40 }, { 96, 58, 30 }, { 182, 128, 74 },
+                  { 80, 50, 28 }, { 150, 105, 60 } };
+            s.carpetOn = s.pillars = s.backCornersOnly = true;
+            break;
+        case RoomKind::Deal: // dark crimson and black
+            s = { { 112, 30, 52 }, { 94, 24, 44 }, { 30, 20, 40 }, { 50, 14, 30 }, { 120, 44, 76 },
+                  { 30, 20, 36 }, { 96, 50, 90 } };
+            s.carpetOn = s.pillars = s.backCornersOnly = true;
+            break;
+        case RoomKind::Treasure: // gold trim
+            s = { { 204, 174, 84 }, { 184, 154, 68 }, { 150, 30, 44 }, { 116, 84, 30 }, { 214, 170, 74 },
+                  { 230, 200, 100 }, { 255, 235, 150 } };
+            s.carpetOn = s.pillars = s.backCornersOnly = true;
+            break;
+        case RoomKind::Secret:
+            s = { { 70, 120, 124 }, { 58, 104, 110 }, { 70, 120, 124 }, { 30, 60, 66 }, { 90, 160, 160 },
+                  { 30, 60, 66 }, { 90, 160, 160 } };
+            break;
+        case RoomKind::Boss:
+            s.pillars = true;
+            break;
+        case RoomKind::Combat:
+        case RoomKind::Key:
+            s.pillars = index % 2 == 0; // every other fight room has corner pillars
+            break;
+        default:
+            break;
+    }
+    return s;
+}
+
 // Is the tile at offset (dx,dz) from the centre part of the room? The centre rows and columns
 // are always kept, which guarantees every doorway connects.
 bool InShape(const Room& r, int dx, int dz, int quadrant) {
@@ -207,10 +256,18 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
             const Tile& t = g.At(tx, tz);
             int x0 = TileWorld(tx), x1 = TileWorld(tx + 1), z0 = TileWorld(tz), z1 = TileWorld(tz + 1);
             Color c = ((tx + tz) & 1) ? pal.floorA : pal.floorB;
+            RoomStyle style{ pal.floorA, pal.floorB, pal.floorA, pal.wallLow, pal.wallHigh, pal.wallLow, pal.wallHigh };
             if (t.room < 0) {
                 c = pal.corridor;
-            } else if (layout.rooms[t.room].kind == RoomKind::Boss) {
-                c = pal.bossFloor;
+            } else {
+                const Room& room = layout.rooms[t.room];
+                style = StyleFor(room, t.room, pal);
+                c = ((tx + tz) & 1) ? style.floorA : style.floorB;
+                if (room.kind == RoomKind::Boss) {
+                    c = pal.bossFloor;
+                } else if (style.carpetOn && (tx == CentreTile(room.gx) || tz == CentreTile(room.gz))) {
+                    c = style.carpet; // a runner from doorway to doorway
+                }
             }
             if (t.type == TileType::Ice) {
                 c = pal.ice;
@@ -230,16 +287,51 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
 
             // Walls face back into this tile
             if (!walkable(tx, tz - 1)) { // north edge, faces +z
-                mb.Wall(x0, t.h[0], z0, x1, t.h[1], z0, kWallHeight, pal.wallLow, pal.wallHigh);
+                mb.Wall(x0, t.h[0], z0, x1, t.h[1], z0, kWallHeight, style.wallLow, style.wallHigh);
             }
             if (!walkable(tx, tz + 1)) { // south edge, faces -z
-                mb.Wall(x1, t.h[2], z1, x0, t.h[3], z1, kWallHeight, pal.wallLow, pal.wallHigh);
+                mb.Wall(x1, t.h[2], z1, x0, t.h[3], z1, kWallHeight, style.wallLow, style.wallHigh);
             }
             if (!walkable(tx - 1, tz)) { // west edge, faces +x
-                mb.Wall(x0, t.h[3], z1, x0, t.h[0], z0, kWallHeight, pal.wallLow, pal.wallHigh);
+                mb.Wall(x0, t.h[3], z1, x0, t.h[0], z0, kWallHeight, style.wallLow, style.wallHigh);
             }
             if (!walkable(tx + 1, tz)) { // east edge, faces -x
-                mb.Wall(x1, t.h[1], z0, x1, t.h[2], z1, kWallHeight, pal.wallLow, pal.wallHigh);
+                mb.Wall(x1, t.h[1], z0, x1, t.h[2], z1, kWallHeight, style.wallLow, style.wallHigh);
+            }
+        }
+    }
+
+    // Pillars in the corners of dressed rooms. They only ever stand on plain floor in a corner tile, which
+    // is never a doorway, a pad, a keeper or an enemy spot.
+    for (size_t i = 0; i < layout.rooms.size(); i++) {
+        const Room& r = layout.rooms[i];
+        RoomStyle style = StyleFor(r, static_cast<int>(i), pal);
+        if (!style.pillars) {
+            continue;
+        }
+        int cx = CentreTile(r.gx), cz = CentreTile(r.gz);
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                if (style.backCornersOnly && sz < 0) {
+                    continue;
+                }
+                int tx = cx + sx * r.halfW, tz = cz + sz * r.halfD;
+                Tile& t = g.At(tx, tz);
+                if (t.room != static_cast<int16_t>(i) || t.type != TileType::Floor) {
+                    continue;
+                }
+                t.pillar = true;
+                int bx0 = TileWorld(tx) + 40, bx1 = TileWorld(tx + 1) - 40;
+                int bz0 = TileWorld(tz) + 40, bz1 = TileWorld(tz + 1) - 40;
+                int y = t.h[0], h = kWallHeight - 40;
+                mb.Wall(bx1, y, bz0, bx0, y, bz0, h, style.pillarLow, style.pillarHigh); // faces -z
+                mb.Wall(bx0, y, bz1, bx1, y, bz1, h, style.pillarLow, style.pillarHigh); // faces +z
+                mb.Wall(bx0, y, bz0, bx0, y, bz1, h, style.pillarLow, style.pillarHigh); // faces -x
+                mb.Wall(bx1, y, bz1, bx1, y, bz0, h, style.pillarLow, style.pillarHigh); // faces +x
+                int top = y + h;
+                mb.Quad(mb.Vert(bx0, top, bz0, style.pillarHigh), mb.Vert(bx0, top, bz1, style.pillarHigh),
+                        mb.Vert(bx1, top, bz1, style.pillarHigh), mb.Vert(bx1, top, bz0, style.pillarHigh), true,
+                        TileType::Floor);
             }
         }
     }

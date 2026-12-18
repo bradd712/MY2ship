@@ -67,6 +67,7 @@ struct Requests {
 
 int hazardTimer = 0;
 int victoryTimer = 0;
+bool sceneLeaving = false; // a scene change has been requested; the old scene is only fading out
 bool pendingLoadout = false;
 bool pendingMusic = false;
 bool pendingRestart = false;
@@ -74,6 +75,7 @@ int arenaFrames = 0;      // since the real boss was beaten
 int warpFrames = 0;       // since its exit appeared
 int magicTimer = 0;
 bool lentGoron = false;
+std::unordered_map<Actor*, int> chestItems; // chest actor -> GetItemId it should hold
 std::unordered_map<Actor*, int> wakeFrames; // monsters notice you at once for their first frames
 
 // Breadcrumbs: if the game crashes, the last line says where
@@ -326,6 +328,7 @@ void CheckCrackedWalls(PlayState* play) {
 // ---- run lifecycle -----------------------------------------------------------------------------
 
 void Transition(PlayState* play, u16 entrance) {
+    sceneLeaving = true;
     gSaveContext.respawnFlag = 0;
     gSaveContext.nextCutsceneIndex = 0xFFEF;
     play->nextEntrance = entrance;
@@ -607,7 +610,16 @@ void BootNewGame() {
     pendingLoadout = ResetNewGameRun(RandomSeed());
 }
 
+// The next floor is only swapped in once the new scene starts loading, so nothing in the scene that is
+// still fading out ever sees a dungeon that does not match it.
+struct PendingFloor {
+    bool valid = false;
+    Dungeon dungeon;
+    int floor = 0;
+} pendingFloor;
+
 void NextFloor(PlayState* play) {
+    Log("NextFloor from floor " + std::to_string(session.floor));
     if (session.floor + 1 >= kFloorsPerRun) {
         meta.timeShards += 25;
         SaveMeta();
@@ -615,13 +627,36 @@ void NextFloor(PlayState* play) {
         return;
     }
     int floor = session.floor + 1;
-    if (!LoadFloor(Generate(FloorSeed(session.runSeed, floor), FloorRegion(floor)))) {
+    Dungeon next = Generate(FloorSeed(session.runSeed, floor), FloorRegion(floor));
+    std::string why = Validate(next);
+    if (!why.empty()) {
+        Notify("Could not generate a dungeon: " + why);
+        Log("NextFloor: generation failed: " + why);
         return;
     }
-    session.floor = floor;
+    pendingFloor.dungeon = std::move(next);
+    pendingFloor.floor = floor;
+    pendingFloor.valid = true;
+    victoryTimer = 0;
     Health_ChangeBy(play, 0x140);
     Transition(play, ENTRANCE(GROTTOS, 0));
-    Notify("Floor " + std::to_string(floor + 1) + " of " + std::to_string(kFloorsPerRun));
+    Log("NextFloor: transition started");
+}
+
+void ApplyPendingFloor() {
+    if (!pendingFloor.valid) {
+        return;
+    }
+    pendingFloor.valid = false;
+    wakeFrames.clear();
+    chestItems.clear();
+    if (!LoadFloor(std::move(pendingFloor.dungeon))) {
+        Log("ApplyPendingFloor: LoadFloor failed");
+        return;
+    }
+    session.floor = pendingFloor.floor;
+    Log("ApplyPendingFloor: floor " + std::to_string(session.floor) + " loaded");
+    Notify("Floor " + std::to_string(session.floor + 1) + " of " + std::to_string(kFloorsPerRun));
 }
 
 // The Clock Town way in, used when the standalone game is switched off
@@ -812,7 +847,6 @@ const ChestMask kMaskTable[kChestMasks] = {
     { ITEM_MASK_ROMANI, GI_MASK_ROMANI }, { ITEM_MASK_POSTMAN, GI_MASK_POSTMAN },
 };
 
-std::unordered_map<Actor*, int> chestItems; // chest actor -> GetItemId it should hold
 
 int ChestItemFor(const ChestRoll& roll) {
     switch (roll.loot) {
@@ -1299,6 +1333,11 @@ void OnFrame() {
             return;
         }
     }
+    // Once a scene change is under way the old scene only fades out: run no more game logic in it,
+    // or it would fight, warp or restart again on every one of those frames
+    if (sceneLeaving) {
+        return;
+    }
     // Death: end the run once Link has fallen. A bottled fairy revives him first, as usual.
     if (play->gameOverCtx.state == GAMEOVER_DEATH_FADE_OUT) {
         // Like vanilla, let the game-over jingle finish first
@@ -1375,6 +1414,9 @@ void OnFrame() {
 }
 
 void OnSceneInit(s8 sceneId, s8 spawnNum) {
+    sceneLeaving = false;
+    wakeFrames.clear();
+    chestItems.clear();
     if (!session.active) {
         return;
     }
@@ -1556,8 +1598,11 @@ extern "C" CollisionHeader* Roguelite_OverrideCollision(PlayState* play, Collisi
     if (!session.active || play->sceneId != kHostScene) {
         return original;
     }
+    ApplyPendingFloor();
+    Log("OverrideCollision: building floor " + std::to_string(session.floor));
     collision.Build(session.dungeon);
     BuildRoomModel();
+    Log("OverrideCollision: built");
     return &collision.header;
 }
 

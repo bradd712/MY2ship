@@ -122,7 +122,11 @@ Layout GenerateLayout(uint32_t seed, Region region) {
             r.halfW = big ? 3 : (rng.Chance(25) ? 3 : 2);
             r.halfD = big ? 3 : (rng.Chance(25) ? 3 : 2);
             r.shape = big ? 1 : rng.Range(0, 4);
-            if (r.kind == RoomKind::Shop || r.kind == RoomKind::Deal || r.kind == RoomKind::Treasure) {
+            if (r.kind == RoomKind::Shop || r.kind == RoomKind::Deal) {
+                r.halfW = r.halfD = 2; // snug: exactly wide enough for the three pads
+                r.shape = 0;
+            }
+            if (r.kind == RoomKind::Treasure) {
                 r.halfW = 3; // room for the pads
                 r.shape = 0;
             }

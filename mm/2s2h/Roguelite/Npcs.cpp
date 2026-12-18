@@ -90,7 +90,16 @@ std::vector<Wanted> WantedNpcs() {
         const Roguelite::Room& room = s.dungeon.layout.rooms[i];
         const auto& offers = s.dungeon.content[i].offers;
         // A shop keeps its item secret until you walk in
-        if (offers.empty() || s.rooms[i] == RoomState::Unvisited) {
+        if (s.rooms[i] == RoomState::Unvisited) {
+            continue;
+        }
+        if (room.kind == RoomKind::Rest) { // a Great Fairy floats over every fairy fountain
+            float cx = static_cast<float>(TileWorld(CentreTile(room.gx)) + kTileUnits / 2);
+            float cz = static_cast<float>(TileWorld(CentreTile(room.gz)) + kTileUnits / 2);
+            wanted.push_back({ Model::GreatFairy, { cx, static_cast<float>(room.height) + 60.0f, cz }, 1.1f });
+            continue;
+        }
+        if (offers.empty()) {
             continue;
         }
         auto add = [&](Model model, float x, float z, float scale) {

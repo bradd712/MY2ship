@@ -46,6 +46,7 @@ struct Tile {
     TileType type = TileType::Void;
     int16_t room = -1;                    // -1 for corridors
     std::array<int16_t, 4> h{ 0, 0, 0, 0 }; // corners: (x0,z0) (x1,z0) (x1,z1) (x0,z1)
+    bool pillar = false;                    // a decorative pillar stands here, so it is not a way through
 };
 
 struct Vertex {
