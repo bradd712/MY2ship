@@ -4,6 +4,7 @@
 #include "Collision.h"
 #include "Npcs.h"
 #include "core/Textures.h"
+#include "core/Chest.h"
 
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/BenGui/Notification.h"
@@ -26,6 +27,7 @@ extern "C" {
 #include "functions.h"
 #include "variables.h"
 #include "overlays/actors/ovl_En_Bom/z_en_bom.h"
+#include "overlays/actors/ovl_En_Box/z_en_box.h"
 #include "overlays/actors/ovl_En_Firefly/z_en_firefly.h"
 #include "overlays/actors/ovl_En_Ik/z_en_ik.h"
 #include "overlays/actors/ovl_En_Slime/z_en_slime.h"
@@ -535,11 +537,41 @@ bool ResetNewGameRun(uint32_t seed) {
     return true;
 }
 
+// Undoes what the vanilla game-over sequence would have tidied up before reloading a scene, since
+// the run restarts without playing the rest of it.
+void ClearDeathState() {
+    Rumble_StateReset();
+    gSaveContext.nayrusLoveTimer = 0;
+    gSaveContext.save.saveInfo.playerData.tatlTimer = 0;
+    gSaveContext.save.saveInfo.playerData.health = 0x30;
+    gSaveContext.save.playerForm = PLAYER_FORM_HUMAN;
+    gSaveContext.save.equippedMask = PLAYER_MASK_NONE;
+    gSaveContext.buttonStatus[EQUIP_SLOT_B] = BTN_ENABLED;
+    gSaveContext.buttonStatus[EQUIP_SLOT_C_LEFT] = BTN_ENABLED;
+    gSaveContext.buttonStatus[EQUIP_SLOT_C_DOWN] = BTN_ENABLED;
+    gSaveContext.buttonStatus[EQUIP_SLOT_C_RIGHT] = BTN_ENABLED;
+    gSaveContext.buttonStatus[EQUIP_SLOT_A] = BTN_ENABLED;
+    gSaveContext.shipSaveContext.dpad.status[EQUIP_SLOT_D_RIGHT] = BTN_ENABLED;
+    gSaveContext.shipSaveContext.dpad.status[EQUIP_SLOT_D_LEFT] = BTN_ENABLED;
+    gSaveContext.shipSaveContext.dpad.status[EQUIP_SLOT_D_DOWN] = BTN_ENABLED;
+    gSaveContext.shipSaveContext.dpad.status[EQUIP_SLOT_D_UP] = BTN_ENABLED;
+    gSaveContext.hudVisibilityForceButtonAlphasByStatus = false;
+    gSaveContext.nextHudVisibility = HUD_VISIBILITY_ALL;
+    gSaveContext.hudVisibility = HUD_VISIBILITY_ALL;
+    gSaveContext.hudVisibilityTimer = 0;
+    gSaveContext.respawnFlag = 0;
+}
+
 void RestartNewGame(PlayState* play, uint32_t seed, const std::string& message) {
+    Log("RestartNewGame begin");
+    wakeFrames.clear();
+    ClearDeathState();
     if (!ResetNewGameRun(seed)) {
+        Log("RestartNewGame: floor generation failed");
         return;
     }
     ApplyLoadout(play);
+    Log("RestartNewGame loadout done");
     play->gameOverCtx.state = GAMEOVER_INACTIVE;
     Transition(play, ENTRANCE(GROTTOS, 0));
     Notify(message + " Seed " + std::to_string(seed));
@@ -644,6 +676,9 @@ ActorChoice ActorFor(EnemyType type) {
 }
 
 void LoadObjects(PlayState* play) {
+    if (Object_GetSlot(&play->objectCtx, OBJECT_BOX) <= OBJECT_SLOT_NONE) {
+        Object_SpawnPersistent(&play->objectCtx, OBJECT_BOX);
+    }
     for (const auto& room : session.dungeon.content) {
         for (const auto& enemy : room.enemies) {
             s16 object = gActorOverlayTable[ActorFor(enemy.type).id].profile->objectId;
@@ -741,6 +776,84 @@ void GrantReward(PlayState* play, int room) {
     }
 }
 
+// ---- chests ------------------------------------------------------------------------------------
+
+struct ChestMask {
+    ItemId item;
+    GetItemId gi;
+};
+const ChestMask kMaskTable[kChestMasks] = {
+    { ITEM_MASK_BUNNY, GI_MASK_BUNNY },   { ITEM_MASK_KEATON, GI_MASK_KEATON },
+    { ITEM_MASK_GARO, GI_MASK_GARO },     { ITEM_MASK_CAPTAIN, GI_MASK_CAPTAIN },
+    { ITEM_MASK_STONE, GI_MASK_STONE },   { ITEM_MASK_BLAST, GI_MASK_BLAST },
+    { ITEM_MASK_BREMEN, GI_MASK_BREMEN }, { ITEM_MASK_TRUTH, GI_MASK_TRUTH },
+    { ITEM_MASK_GREAT_FAIRY, GI_MASK_GREAT_FAIRY }, { ITEM_MASK_GIBDO, GI_MASK_GIBDO },
+    { ITEM_MASK_DON_GERO, GI_MASK_DON_GERO }, { ITEM_MASK_SCENTS, GI_MASK_SCENTS },
+    { ITEM_MASK_ROMANI, GI_MASK_ROMANI }, { ITEM_MASK_POSTMAN, GI_MASK_POSTMAN },
+};
+
+std::unordered_map<Actor*, int> chestItems; // chest actor -> GetItemId it should hold
+
+int ChestItemFor(const ChestRoll& roll) {
+    switch (roll.loot) {
+        case ChestLoot::Mask:
+            return kMaskTable[roll.mask].gi;
+        case ChestLoot::Bombs:
+            return GI_BOMBS_10;
+        case ChestLoot::Bombchus:
+            return GI_BOMBCHUS_10;
+        case ChestLoot::Bow:
+            return GI_QUIVER_30;
+        case ChestLoot::Arrows:
+            return GI_ARROWS_30;
+        case ChestLoot::Hookshot:
+            return GI_HOOKSHOT;
+        case ChestLoot::Heart:
+            return GI_RECOVERY_HEART;
+        case ChestLoot::MagicJar:
+            return GI_MAGIC_JAR_BIG;
+        case ChestLoot::Rupees:
+            return GI_RUPEE_RED;
+        case ChestLoot::Nuts:
+            return GI_DEKU_NUTS_10;
+        case ChestLoot::Sticks:
+            return GI_DEKU_STICKS_1;
+    }
+    return GI_RUPEE_BLUE;
+}
+
+// A won fight sometimes leaves a chest behind, at one of the spots where an enemy stood
+void MaybeSpawnChest(PlayState* play, int room) {
+    const RoomContent& content = session.dungeon.content[room];
+    if (content.enemies.empty() || session.dungeon.layout.rooms[room].kind != RoomKind::Combat) {
+        return;
+    }
+    ChestState state;
+    state.hasBombBag = INV_CONTENT(ITEM_BOMB) == ITEM_BOMB && CUR_CAPACITY(UPG_BOMB_BAG) > 0;
+    state.hasBow = INV_CONTENT(ITEM_BOW) == ITEM_BOW;
+    state.hasHookshot = INV_CONTENT(ITEM_HOOKSHOT) == ITEM_HOOKSHOT;
+    for (int i = 0; i < kChestMasks; i++) {
+        if (INV_CONTENT(kMaskTable[i].item) == kMaskTable[i].item) {
+            state.ownedMasks |= 1u << i;
+        }
+    }
+    ChestRoll roll = RollChest(session.dungeon.seed, room, state);
+    if (!roll.spawn) {
+        return;
+    }
+    const auto& at = content.enemies[content.enemies.size() / 2];
+    // Chest flags are per scene; each room uses its own so a chest is never born already opened
+    int flag = 1 + room % 30;
+    Actor* chest = Actor_Spawn(&play->actorCtx, play, ACTOR_EN_BOX, static_cast<f32>(at.x),
+                               static_cast<f32>(at.y) + 5.0f, static_cast<f32>(at.z), 0, 0, 0,
+                               ENBOX_PARAMS(ENBOX_TYPE_SMALL, GI_RECOVERY_HEART, flag));
+    Log("MaybeSpawnChest room " + std::to_string(room) + (chest ? " spawned" : " FAILED to spawn"));
+    if (chest != nullptr) {
+        chestItems[chest] = ChestItemFor(roll);
+        Notify("A chest appears!");
+    }
+}
+
 void ClearRoom(PlayState* play, int room) {
     Log("ClearRoom " + std::to_string(room));
     session.rooms[room] = RoomState::Cleared;
@@ -748,6 +861,7 @@ void ClearRoom(PlayState* play, int room) {
     session.enemies.clear();
     SetDoors(room, true);
     GrantReward(play, room);
+    MaybeSpawnChest(play, room);
     if (session.dungeon.layout.rooms[room].kind == RoomKind::Key) {
         Notify("You found the boss key.");
         OpenGates(GateKind::Key);
@@ -1151,6 +1265,10 @@ void OnFrame() {
     }
     // Death: end the run once Link has fallen. A bottled fairy revives him first, as usual.
     if (play->gameOverCtx.state == GAMEOVER_DEATH_FADE_OUT) {
+        // Like vanilla, let the game-over jingle finish first
+        if (AudioSeq_GetActiveSeqId(SEQ_PLAYER_FANFARE) == NA_BGM_GAME_OVER) {
+            return;
+        }
         if (session.newGame) {
             RestartNewGame(play, RandomSeed(), "You fell. A new run begins.");
         } else {
@@ -1255,6 +1373,8 @@ void OnRoomLoaded(s8 sceneId, s8 roomNum) {
     play->numSetupActors = 0;
     play->actorCtx.sceneFlags.clearedRoom = 0;
     play->actorCtx.sceneFlags.clearedRoomTemp = 0;
+    play->actorCtx.sceneFlags.chest = 0;
+    chestItems.clear();
     // Reloading the scene (e.g. after a void out) restarts any unfinished fight
     session.enemies.clear();
     if (session.fightingRoom >= 0) {
@@ -1275,6 +1395,14 @@ void RegisterRoguelite() {
     RegisterNpcs();
     gi->RegisterGameHook<GameInteractor::OnGameStateUpdate>(OnFrame);
     gi->RegisterGameHook<GameInteractor::OnSceneInit>(OnSceneInit);
+    // The chest's item field is too small for masks, so set the real contents once it has initialised
+    gi->RegisterGameHook<GameInteractor::OnActorInit>([](Actor* actor) {
+        auto it = chestItems.find(actor);
+        if (it != chestItems.end() && actor->id == ACTOR_EN_BOX) {
+            reinterpret_cast<EnBox*>(actor)->getItemId = it->second;
+        }
+    });
+    gi->RegisterGameHook<GameInteractor::OnActorDestroy>([](Actor* actor) { chestItems.erase(actor); });
     // Runs after the distance to Link is worked out and just before a monster acts: for its first
     // few frames pretend Link is close, so it starts hunting instead of waiting to be approached
     gi->RegisterGameHook<GameInteractor::ShouldActorUpdate>([](Actor* actor, bool* should) {

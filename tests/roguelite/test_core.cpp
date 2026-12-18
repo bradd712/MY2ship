@@ -1,6 +1,7 @@
 #include "Textures.h"
 #include "Dungeon.h"
 #include "Progression.h"
+#include "Chest.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -150,6 +151,37 @@ int main(int argc, char** argv) {
         owned = true;
     }
     CHECK(CampStock(shop, 3).empty());
+
+    // Chests: roughly 25% of rooms, deterministic, never hand out unusable or duplicate items
+    {
+        int spawned = 0, total = 20000, masks = 0;
+        ChestState none;
+        for (int room = 0; room < total; room++) {
+            ChestRoll a = RollChest(77, room, none), b = RollChest(77, room, none);
+            CHECK(a.spawn == b.spawn && a.loot == b.loot && a.mask == b.mask);
+            if (!a.spawn) {
+                continue;
+            }
+            spawned++;
+            CHECK(a.loot != ChestLoot::Bombs && a.loot != ChestLoot::Arrows && a.loot != ChestLoot::Hookshot);
+            if (a.loot == ChestLoot::Mask) {
+                masks++;
+                CHECK(a.mask >= 0 && a.mask < kChestMasks);
+            }
+            ChestState full;
+            full.hasBombBag = full.hasBow = full.hasHookshot = true;
+            full.ownedMasks = (1u << kChestMasks) - 1;
+            ChestRoll f = RollChest(77, room, full);
+            CHECK(f.loot != ChestLoot::Mask && f.loot != ChestLoot::Bow);
+            ChestState some;
+            some.ownedMasks = 0x1;
+            ChestRoll m = RollChest(77, room, some);
+            CHECK(!(m.loot == ChestLoot::Mask && m.mask == 0));
+        }
+        CHECK(spawned > total * 22 / 100 && spawned < total * 28 / 100);
+        CHECK(masks > 0);
+        std::printf("chests: %d of %d rooms (%d masks)\n", spawned, total, masks);
+    }
 
     std::printf("%d seeds x 2 regions: max %zu vertices, %zu triangles, %zu distinct room counts, %d failures\n",
                 seeds, maxV, maxT, roomCounts.size(), failures);

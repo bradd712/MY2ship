@@ -137,3 +137,13 @@ Upstream files changed (a few lines each):
 ## Roadmap
 1. Play-test fixes. 2. Textures, props and doors from game assets. 3. Songs and mask perks.
 4. Block, switch and torch puzzles. 5. Real region bosses. 6. Great Bay (water) and Stone Tower (inversion).
+
+## Chests and the death restart
+
+- Winning a combat room has a 25% chance to leave a real chest (the game's own small chest actor) where an
+  enemy stood. What is inside is rolled from the dungeon seed and the room (`core/Chest.h`): a regular mask
+  you do not own yet, bombs or bombchus, a bow, arrows or the hookshot, or a consumable (hearts, magic,
+  rupees, nuts, sticks). Bombs and arrows only appear once you have a bomb bag or a bow.
+- Dying in the standalone game now waits for the game-over jingle and then undoes what the vanilla
+  sequence would have cleaned up (rumble, button and HUD state, Nayru's Love timer, form) before the new run
+  starts. Every step is logged to `roguelite.log` next to the executable.
