@@ -38,15 +38,19 @@ struct ChestState {
 };
 
 // Deterministic per (seed, room): the same dungeon always has chests in the same rooms.
-inline ChestRoll RollChest(unsigned seed, int room, const ChestState& s) {
+// `guaranteed` (elite rooms) always leaves a chest and favours masks and weapons.
+inline ChestRoll RollChest(unsigned seed, int room, const ChestState& s, bool guaranteed = false) {
     ChestRoll r;
     Rng rng = Rng::Stream(seed, 6, static_cast<unsigned>(room));
-    if (!rng.Chance(kChestPercent)) {
+    if (!rng.Chance(kChestPercent) && !guaranteed) {
         return r;
     }
     r.spawn = true;
     // Weighted: consumables are common, masks and weapons less so
     int pick = rng.Range(1, 100);
+    if (guaranteed) {
+        pick = (pick + 1) / 2 + (pick > 50 ? 0 : 0); // squeezed towards the mask and weapon end
+    }
     if (pick <= 20) {
         int free[kChestMasks];
         int n = 0;

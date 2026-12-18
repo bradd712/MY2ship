@@ -96,13 +96,13 @@ int main(int argc, char** argv) {
         run.Add(u);
         rolls++;
     }
-    CHECK(rolls == 3 + 1 + 4 + 6 + 1 + 1 + 1 + 1 + 1 + 2 + 2 + 1 + 1);
+    CHECK(rolls == 3 + 1 + 4 + 6 + 1 + 1 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 1);
     while (run.Pick(rng, Masks{ true, true, true }, u)) {
         CHECK(!Info(u).dealOnly);
         run.Add(u);
         rolls++;
     }
-    CHECK(rolls == 25 + 3);
+    CHECK(rolls == 27 + 3);
     CHECK(run.DamageBonus(Form::Goron) == run.DamageBonus(Form::Zora) + 3);
     CHECK(run.OnKill(Form::Deku).magic > 0 && run.OnKill(Form::Human).magic == 0);
     CHECK(run.OnKill(Form::Zora).heal == 12 && /* 8 + Chain Reaction */ run.OnKill(Form::Human).explode);
@@ -213,6 +213,18 @@ int main(int argc, char** argv) {
         for (int h = 1; h < 200; h++) {
             CHECK(tank.AdjustDamageTaken(-h) <= -1);
         }
+    }
+
+    // Treasure rooms have no monsters and three pads; elite chests always appear
+    for (int sd = 0; sd < 300; sd++) {
+        Dungeon d = Generate(sd, Region::Woodfall);
+        for (size_t i = 0; i < d.layout.rooms.size(); i++) {
+            if (d.layout.rooms[i].kind == RoomKind::Treasure) {
+                CHECK(d.content[i].enemies.empty() && d.content[i].offers.size() == 3);
+                CHECK(d.content[i].reward == Reward::Upgrade);
+            }
+        }
+        CHECK(RollChest(sd, 3, ChestState{}, true).spawn);
     }
 
     // Chests: roughly 25% of rooms, deterministic, never hand out unusable or duplicate items

@@ -36,6 +36,8 @@ const UpgradeInfo& Info(Upgrade u) {
         { "Fierce Deity's Echo", "+3 attack damage as Link", Rarity::Rare, 1, Form::Human, true },
         { "Gilded Edge", "+2 attack damage", Rarity::Rare, 2 },
         { "Hero's Guard", "25% less damage taken", Rarity::Uncommon, 2 },
+        { "Lens of Truth", "The map reveals every room, even secret ones", Rarity::Uncommon, 1 },
+        { "Hookshot", "Grants the hookshot", Rarity::Uncommon, 1 },
         { "Giant's Might", "+4 attack damage", Rarity::Legendary, 1 },
         { "Moon's Tear", "+3 hearts", Rarity::Legendary, 1 },
     };

@@ -35,10 +35,14 @@ void DrawMap(const Session& s, float cell) {
                           IM_COL32(150, 150, 150, 255), 3.0f);
         }
     }
+    bool lens = s.upgrades.Get(Upgrade::LensOfTruth) > 0;
+    for (size_t i = 0; lens && i < s.rooms.size(); i++) {
+        known[i] = true; // the Lens of Truth shows every room
+    }
     for (size_t i = 0; i < s.rooms.size(); i++) {
-        // A secret stays off the map until its wall is broken
-        bool hidden = s.dungeon.layout.rooms[i].kind == RoomKind::Secret;
-        for (size_t g = 0; g < s.gatesOpen.size(); g++) {
+        // A secret stays off the map until its wall is broken (or you hold the Lens of Truth)
+        bool hidden = !lens && s.dungeon.layout.rooms[i].kind == RoomKind::Secret;
+        for (size_t g = 0; !lens && g < s.gatesOpen.size(); g++) {
             if (s.dungeon.geometry.mesh.gates[g].kind == GateKind::Secret && s.gatesOpen[g]) {
                 hidden = false;
             }
@@ -66,6 +70,8 @@ void DrawMap(const Session& s, float cell) {
         draw->AddText(ImVec2(c.x - 4, c.y - 7), IM_COL32_WHITE, label);
     }
     ImGui::Dummy(ImVec2(cell * kGridSize, cell * kGridSize));
+    ImGui::TextDisabled("K elite: always drops a chest   T treasure: pick 1 of 3");
+    ImGui::TextDisabled("$ shop   ! deal   + fairy   ? secret   B boss");
 }
 
 void DrawPage() {

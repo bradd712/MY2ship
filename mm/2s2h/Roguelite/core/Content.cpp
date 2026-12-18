@@ -108,8 +108,8 @@ RoomContent GenerateRoomContent(const Dungeon& d, int room, int escalation) {
             fill(budget - 2);
             break;
         }
-        case RoomKind::Treasure:
-            fill(budget - 1);
+        case RoomKind::Treasure: // no fight: three rewards on pads, take one
+            out.offers = OffersFor(r);
             out.reward = Reward::Upgrade;
             break;
         case RoomKind::Rest:

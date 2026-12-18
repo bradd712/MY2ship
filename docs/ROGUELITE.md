@@ -171,3 +171,14 @@ Upstream files changed (a few lines each):
 - Floor change: the next floor used to be swapped in immediately while the old scene was still fading out,
   and the boss-room exit timer kept firing every frame of the fade. The new floor is now installed only when
   the new scene starts loading, and no run logic runs in a scene that is already being left.
+
+## Treasure rooms, elite chests, Lens and Hookshot
+
+- Treasure rooms have no monsters. Walk in and the three reward pads are live straight away (they were
+  dead before because the room never listed them as offers).
+- Elite rooms (K on the map) always leave a chest, with better odds of a mask or weapon. The map legend
+  says so, so the reward is known before you enter.
+- New uncommon upgrades: Lens of Truth (the map shows every room, secret ones too) and Hookshot (hands
+  you the hookshot).
+- Chests: the contents were being overwritten before the chest had finished setting itself up, so every chest
+  held a heart. Contents are now set at the right moment.

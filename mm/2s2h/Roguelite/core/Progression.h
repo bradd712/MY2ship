@@ -34,6 +34,8 @@ enum class Upgrade {
     FierceEcho, // deal only
     GildedEdge,
     HerosGuard,
+    LensOfTruth, // the map shows every room, secret ones included
+    Hookshot,    // hands you the hookshot
     GiantsMight, // legendary
     MoonsTear,   // legendary
     Count

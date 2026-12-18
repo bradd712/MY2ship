@@ -446,6 +446,9 @@ void ApplyLoadout(PlayState* play) {
     info.equips.buttonItems[0][EQUIP_SLOT_B] = ITEM_SWORD_KOKIRI;
 
     info.playerData.healthCapacity = info.playerData.health = 3 * 0x10;
+    Inventory_ChangeUpgrade(UPG_WALLET, 0);
+    info.playerData.isDoubleMagicAcquired = false;
+    Log("ApplyLoadout: inventory, hearts and upgrades reset");
     info.playerData.rupees = 0;
     // Deku, Goron and Zora abilities all draw on magic
     info.playerData.isMagicAcquired = true;
@@ -764,8 +767,10 @@ void ApplyUpgrade(PlayState* play, Upgrade got) {
         GiveLoadoutItem(play, ITEM_BOW, ITEM_BOW);
     } else if (got == Upgrade::BombBag) {
         GiveLoadoutItem(play, ITEM_BOMB_BAG_20, ITEM_BOMB);
+    } else if (got == Upgrade::Hookshot) {
+        GiveLoadoutItem(play, ITEM_HOOKSHOT, ITEM_HOOKSHOT);
     }
-    if (got == Upgrade::Bow || got == Upgrade::BombBag) {
+    if (got == Upgrade::Bow || got == Upgrade::BombBag || got == Upgrade::Hookshot) {
         Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
         Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_DOWN);
         Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_RIGHT);
@@ -879,7 +884,9 @@ int ChestItemFor(const ChestRoll& roll) {
 // A won fight sometimes leaves a chest behind, at one of the spots where an enemy stood
 void MaybeSpawnChest(PlayState* play, int room) {
     const RoomContent& content = session.dungeon.content[room];
-    if (content.enemies.empty() || session.dungeon.layout.rooms[room].kind != RoomKind::Combat) {
+    RoomKind kind = session.dungeon.layout.rooms[room].kind;
+    bool elite = kind == RoomKind::Key; // elite rooms always leave a chest
+    if (content.enemies.empty() || (kind != RoomKind::Combat && !elite)) {
         return;
     }
     ChestState state;
@@ -891,7 +898,7 @@ void MaybeSpawnChest(PlayState* play, int room) {
             state.ownedMasks |= 1u << i;
         }
     }
-    ChestRoll roll = RollChest(session.dungeon.seed, room, state);
+    ChestRoll roll = RollChest(session.dungeon.seed, room, state, elite);
     if (!roll.spawn) {
         return;
     }
@@ -903,7 +910,14 @@ void MaybeSpawnChest(PlayState* play, int room) {
                                ENBOX_PARAMS(ENBOX_TYPE_SMALL, GI_RECOVERY_HEART, flag));
     Log("MaybeSpawnChest room " + std::to_string(room) + (chest ? " spawned" : " FAILED to spawn"));
     if (chest != nullptr) {
-        chestItems[chest] = ChestItemFor(roll);
+        int item = ChestItemFor(roll);
+        if (chest->init == nullptr) {
+            // The chest was set up the moment it was spawned: its contents can be changed right away
+            reinterpret_cast<EnBox*>(chest)->getItemId = item;
+        } else {
+            chestItems[chest] = item; // set once it has initialised (see the OnActorInit hook)
+        }
+        Log("Chest holds item " + std::to_string(item) + (chest->init == nullptr ? " (set at once)" : " (pending)"));
         Notify("A chest appears!");
     }
 }
