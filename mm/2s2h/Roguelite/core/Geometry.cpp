@@ -135,7 +135,7 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
                 t.room = static_cast<int16_t>(i);
                 t.h.fill(static_cast<int16_t>(r.height));
                 bool safe = dx == 0 || dz == 0 || r.kind == RoomKind::Entrance || r.kind == RoomKind::Rest ||
-                            r.kind == RoomKind::Shop || r.kind == RoomKind::Deal;
+                            r.kind == RoomKind::Shop || r.kind == RoomKind::Deal || r.kind == RoomKind::Treasure;
                 if (region == Region::Snowhead && !safe && rng.Chance(35)) {
                     t.type = TileType::Ice;
                 } else if (region == Region::Woodfall && !safe && r.kind != RoomKind::Boss && rng.Chance(14)) {

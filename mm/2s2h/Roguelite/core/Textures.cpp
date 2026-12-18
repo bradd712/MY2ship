@@ -31,6 +31,7 @@ Keeper KeeperFor(OfferKind kind, Upgrade item) {
             return Keeper::MaskSalesman;
         case OfferKind::FairyDeal:
         case OfferKind::Unlock:
+        case OfferKind::Pick:
             return Keeper::GreatFairy;
         case OfferKind::Item:
             break;

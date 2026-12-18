@@ -96,16 +96,16 @@ int main(int argc, char** argv) {
         run.Add(u);
         rolls++;
     }
-    CHECK(rolls == 3 + 1 + 4 + 6 + 1 + 1 + 1 + 1 + 1);
+    CHECK(rolls == 3 + 1 + 4 + 6 + 1 + 1 + 1 + 1 + 1 + 2 + 2 + 1 + 1);
     while (run.Pick(rng, Masks{ true, true, true }, u)) {
         CHECK(!Info(u).dealOnly);
         run.Add(u);
         rolls++;
     }
-    CHECK(rolls == 19 + 3);
+    CHECK(rolls == 25 + 3);
     CHECK(run.DamageBonus(Form::Goron) == run.DamageBonus(Form::Zora) + 3);
     CHECK(run.OnKill(Form::Deku).magic > 0 && run.OnKill(Form::Human).magic == 0);
-    CHECK(run.OnKill(Form::Zora).heal == 8 && run.OnKill(Form::Human).explode);
+    CHECK(run.OnKill(Form::Zora).heal == 12 && /* 8 + Chain Reaction */ run.OnKill(Form::Human).explode);
     RunUpgrades none, skin, cursed;
     skin.stacks[(int)Upgrade::StoneSkin] = 1;
     cursed.stacks[(int)Upgrade::CursedHeart] = 1;
@@ -151,6 +151,69 @@ int main(int argc, char** argv) {
         owned = true;
     }
     CHECK(CampStock(shop, 3).empty());
+
+    // Rarity weights, distinct choices, luck protection, synergies
+    {
+        RunUpgrades fresh;
+        Masks all{ true, true, true };
+        int counts[4] = {}, n = 40000;
+        Rng rng(1234);
+        for (int i = 0; i < n; i++) {
+            Upgrade u;
+            CHECK(fresh.Pick(rng, all, u));
+            counts[static_cast<int>(Info(u).rarity)]++;
+        }
+        CHECK(counts[0] > n * 45 / 100 && counts[0] < n * 55 / 100);
+        CHECK(counts[1] > n * 26 / 100 && counts[1] < n * 34 / 100);
+        CHECK(counts[2] > n * 12 / 100 && counts[2] < n * 18 / 100);
+        CHECK(counts[3] > n * 3 / 100 && counts[3] < n * 7 / 100);
+        std::printf("rarity: %d %d %d %d of %d\n", counts[0], counts[1], counts[2], counts[3], n);
+        for (int i = 0; i < 2000; i++) {
+            RunUpgrades run;
+            Rng r(i);
+            auto three = run.PickMany(r, Masks{}, 3);
+            CHECK(three.size() == 3);
+            CHECK(three[0] != three[1] && three[1] != three[2] && three[0] != three[2]);
+            for (Upgrade u : three) {
+                CHECK(run.CanTake(u) && !Info(u).dealOnly && Info(u).form == Form::Human);
+            }
+        }
+        // Luck protection: after two poor sets the odds of a rare or better set go up
+        int rich = 0, richProtected = 0;
+        for (int i = 0; i < 20000; i++) {
+            RunUpgrades a, b;
+            b.poorStreak = 2;
+            Rng ra(i), rb(i);
+            a.PickMany(ra, Masks{}, 3);
+            b.PickMany(rb, Masks{}, 3);
+            rich += a.poorStreak == 0;
+            richProtected += b.poorStreak == 0;
+        }
+        CHECK(richProtected > rich);
+        std::printf("luck protection: good sets %d -> %d of 20000\n", rich, richProtected);
+        // Nothing left to offer: an empty set, not a crash
+        RunUpgrades spent;
+        for (int i = 0; i < static_cast<int>(Upgrade::Count); i++) {
+            spent.stacks[i] = 99;
+        }
+        Rng e(1);
+        CHECK(spent.PickMany(e, all, 3).empty());
+        // Synergies
+        RunUpgrades syn;
+        CHECK(!syn.SynergyActive(0));
+        syn.Add(Upgrade::RazorEdge);
+        int before = syn.DamageBonus(Form::Human);
+        syn.Add(Upgrade::BunnyFavor);
+        CHECK(syn.SynergyActive(0) && syn.DamageBonus(Form::Human) == before + 2);
+        // damage is never reduced to nothing, whatever is stacked
+        RunUpgrades tank;
+        tank.stacks[static_cast<int>(Upgrade::StoneSkin)] = 1;
+        tank.stacks[static_cast<int>(Upgrade::HerosGuard)] = 2;
+        tank.stacks[static_cast<int>(Upgrade::HeartContainer)] = 4;
+        for (int h = 1; h < 200; h++) {
+            CHECK(tank.AdjustDamageTaken(-h) <= -1);
+        }
+    }
 
     // Chests: roughly 25% of rooms, deterministic, never hand out unusable or duplicate items
     {

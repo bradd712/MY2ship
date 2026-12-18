@@ -96,7 +96,7 @@ struct EnemySpawn {
 
 enum class Reward { None, Upgrade, Heal, Rupees, TimeShards, Victory };
 
-enum class OfferKind { Heal, Bombs, Item, FairyDeal, SalesmanDeal, Unlock };
+enum class OfferKind { Heal, Bombs, Item, FairyDeal, SalesmanDeal, Unlock, Pick };
 
 // Something on a floor pad that the player can pay for
 struct Offer {

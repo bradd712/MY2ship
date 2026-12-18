@@ -193,6 +193,11 @@ void HudWindow::Draw() {
             ImGui::Text("Time Shards: %d", GetMeta().timeShards);
         }
         ImGui::Text("%s", days[s.day]);
+        for (int i = 0; i < kSynergyCount; i++) {
+            if (s.synergiesFound & (1u << i)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Synergy: %s", SynergyAt(i).name);
+            }
+        }
         DrawMap(s, 26.0f);
     }
     ImGui::End();

@@ -714,6 +714,9 @@ void ApplyUpgrade(PlayState* play, Upgrade got) {
     if (got == Upgrade::HeartContainer) {
         data.healthCapacity += 0x10;
         Health_ChangeBy(play, 0x10);
+    } else if (got == Upgrade::MoonsTear) {
+        data.healthCapacity += 0x30;
+        Health_ChangeBy(play, 0x30);
     } else if (got == Upgrade::FairyBlessing) {
         for (int slot = SLOT_BOTTLE_1; slot <= SLOT_BOTTLE_6; slot++) {
             u8& item = gSaveContext.save.saveInfo.inventory.items[slot];
@@ -732,9 +735,19 @@ void ApplyUpgrade(PlayState* play, Upgrade got) {
         Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_DOWN);
         Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_RIGHT);
     }
-    Log("ApplyUpgrade sound");
-    Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
-    Notify(std::string(Info(got).name) + ": " + Info(got).description);
+    Audio_PlayFanfare(NA_BGM_GET_ITEM);
+    Notify(std::string("[") + RarityName(Info(got).rarity) + "] " + Info(got).name + ": " + Info(got).description);
+    for (int i = 0; i < kSynergyCount; i++) {
+        if (session.upgrades.SynergyActive(i) && !(session.synergiesFound & (1u << i))) {
+            session.synergiesFound |= 1u << i;
+            Notify(std::string("Synergy discovered: ") + SynergyAt(i).name + " - " + SynergyAt(i).description);
+            if (i == 3) { // Fairy Court
+                data.healthCapacity += 0x10;
+                Health_ChangeBy(play, 0x10);
+            }
+        }
+    }
+    Log("ApplyUpgrade done");
 }
 
 void GrantReward(PlayState* play, int room) {
@@ -764,12 +777,19 @@ void GrantReward(PlayState* play, int room) {
             victoryTimer = 20 * (session.newGame ? 4 : 6); // seconds of game frames
             break;
         case Reward::Upgrade: {
+            // Three different choices on the pads; taking one closes the others
             Rng rng = Rng::Stream(session.dungeon.seed, 4, room);
-            Upgrade got;
-            if (session.upgrades.Pick(rng, OwnedMasks(), got)) {
-                ApplyUpgrade(play, got);
-            } else {
+            std::vector<Upgrade> choices = session.upgrades.PickMany(rng, OwnedMasks(), 3);
+            for (size_t i = 0; i < 3; i++) {
+                session.offerTaken[room][i] = i >= choices.size();
+                if (i < choices.size()) {
+                    session.offerItem[room][i] = choices[i];
+                }
+            }
+            if (choices.empty()) {
                 Rupees_ChangeBy(50);
+            } else {
+                Notify("Choose one reward from the pads.");
             }
             break;
         }
@@ -1055,6 +1075,11 @@ void UseOffer(PlayState* play, int room, size_t index, bool buy) {
             possible = session.upgrades.CanTake(item);
             name = possible ? std::string(Info(item).name) + ": " + Info(item).description : "Sold out";
             break;
+        case OfferKind::Pick:
+            possible = session.upgrades.CanTake(item);
+            name = std::string("[") + RarityName(Info(item).rarity) + "] " + Info(item).name + ": " +
+                   Info(item).description;
+            break;
         case OfferKind::FairyDeal:
             item = Upgrade::FairysKiss;
             possible = session.upgrades.CanTake(item);
@@ -1074,6 +1099,9 @@ void UseOffer(PlayState* play, int room, size_t index, bool buy) {
     std::string price = offer.heartPrice ? "costs 1 heart container" : std::to_string(offer.price) + " rupees";
     bool affordable = offer.heartPrice ? data.healthCapacity >= 0x20
                                        : data.rupees + gSaveContext.rupeeAccumulator >= offer.price;
+    if (offer.kind == OfferKind::Pick) {
+        price = "free, choose one of three";
+    }
     if (offer.kind == OfferKind::Unlock) {
         price = std::to_string(offer.price) + " Time Shards, you have " + std::to_string(meta.timeShards);
         affordable = meta.CanBuy(static_cast<Unlock>(offer.unlock));
@@ -1092,7 +1120,7 @@ void UseOffer(PlayState* play, int room, size_t index, bool buy) {
             SaveMeta();
             GrantUnlock(play, u);
             RefreshButtons(play);
-            Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
+            Audio_PlayFanfare(NA_BGM_GET_ITEM);
             Notify(std::string("Unlocked for good: ") + Info(u).name);
             StockCamp(); // replaces `offer`
         }
@@ -1100,6 +1128,13 @@ void UseOffer(PlayState* play, int room, size_t index, bool buy) {
     }
 
     session.offerTaken[room][index] = true;
+    if (offer.kind == OfferKind::Pick) {
+        for (size_t i = 0; i < session.offerTaken[room].size(); i++) {
+            session.offerTaken[room][i] = true;
+        }
+        ApplyUpgrade(play, item);
+        return;
+    }
     if (offer.heartPrice) {
         data.healthCapacity -= 0x10;
         data.health = std::min<s16>(data.health, data.healthCapacity);
@@ -1108,14 +1143,14 @@ void UseOffer(PlayState* play, int room, size_t index, bool buy) {
     }
     if (offer.kind == OfferKind::Heal) {
         Health_ChangeBy(play, 0x140);
-        Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
+        Audio_PlayFanfare(NA_BGM_GET_ITEM);
     } else if (offer.kind == OfferKind::Bombs) {
         GiveLoadoutItem(play, ITEM_BOMB_BAG_20, ITEM_BOMB); // bag first time, refill afterwards
         AMMO(ITEM_BOMB) = CUR_CAPACITY(UPG_BOMB_BAG);
         Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_LEFT);
         Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_DOWN);
         Interface_LoadItemIconImpl(play, EQUIP_SLOT_C_RIGHT);
-        Audio_PlayFanfare(NA_BGM_GET_ITEM | 0x900);
+        Audio_PlayFanfare(NA_BGM_GET_ITEM);
     } else {
         ApplyUpgrade(play, item);
     }
@@ -1132,7 +1167,8 @@ void UpdatePads(PlayState* play, const Tile* tile) {
     int tz = static_cast<int>((player->actor.world.pos.z - TileWorld(0)) / kTileUnits);
     const auto& offers = session.dungeon.content[room].offers; // UseOffer may restock it
     for (size_t i = 0; i < offers.size(); i++) {
-        if (offers[i].tx == tx && offers[i].tz == tz && !session.offerTaken[room][i]) {
+        bool ready = offers[i].kind != OfferKind::Pick || session.rooms[room] == RoomState::Cleared;
+        if (ready && offers[i].tx == tx && offers[i].tz == tz && !session.offerTaken[room][i]) {
             bool buy = CHECK_BTN_ALL(play->state.input[0].press.button, BTN_A) &&
                        fabsf(player->actor.speed) < 1.0f;
             UseOffer(play, room, i, buy);

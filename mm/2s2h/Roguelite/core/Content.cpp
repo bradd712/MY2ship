@@ -54,6 +54,10 @@ std::vector<Offer> OffersFor(const Room& r) {
                  { OfferKind::Item, 40, 0, cx, cz },
                  { OfferKind::Bombs, 30, 0, cx + 2, cz } };
     }
+    if (r.kind == RoomKind::Treasure) { // free: take one of three
+        return { { OfferKind::Pick, 0, 0, cx - 2, cz }, { OfferKind::Pick, 0, 0, cx, cz },
+                 { OfferKind::Pick, 0, 0, cx + 2, cz } };
+    }
     if (r.kind == RoomKind::Deal) {
         return { { OfferKind::FairyDeal, 0, 1, cx - 2, cz }, { OfferKind::SalesmanDeal, 0, 1, cx + 2, cz } };
     }

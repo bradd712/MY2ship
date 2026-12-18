@@ -33,6 +33,7 @@ struct Session {
     std::vector<Vec3> pendingKills;
     std::string prompt; // shown while standing on a pad
     int fightingRoom = -1;
+    unsigned synergiesFound = 0; // bit per SynergyAt index
     int frames = 0;
     int day = 0;
 };

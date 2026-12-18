@@ -147,3 +147,16 @@ Upstream files changed (a few lines each):
 - Dying in the standalone game now waits for the game-over jingle and then undoes what the vanilla
   sequence would have cleaned up (rumble, button and HUD state, Nayru's Love timer, form) before the new run
   starts. Every step is logged to `roguelite.log` next to the executable.
+
+## Upgrades: rarity, choices, synergies
+
+- Four rarities with weights Common 50 / Uncommon 30 / Rare 15 / Legendary 5. After two reward sets in a row
+  with nothing Rare or better, the next set uses 35/30/25/10 (luck protection). New: Gilded Edge, Hero's
+  Guard, and the Legendaries Giant's Might (+4 damage) and Moon's Tear (+3 hearts).
+- Treasure rooms: win the fight, then three different upgrades appear on pads with a Great Fairy over each.
+  Stand on one and press A; the others close. Upgrades already at their maximum are never offered.
+- Synergies (Quick Cuts, Chain Reaction, Iron Heart, and one secret, Fairy Court) switch on when you hold
+  both upgrades, announce themselves, and are listed on the run HUD.
+- Crash fix: fanfares were played as `NA_BGM_GET_ITEM | 0x900`. This port uses 16-bit sequence ids, and
+  upstream removed that flag elsewhere (see the BENTODO notes in En_Box); with it, every upgrade, shop
+  purchase and unlock played an invalid sequence.

@@ -32,9 +32,14 @@ enum class Upgrade {
     ZoraTide,
     FairysKiss, // deal only
     FierceEcho, // deal only
+    GildedEdge,
+    HerosGuard,
+    GiantsMight, // legendary
+    MoonsTear,   // legendary
     Count
 };
-enum class Rarity { Common, Uncommon, Rare };
+enum class Rarity { Common, Uncommon, Rare, Legendary };
+const char* RarityName(Rarity r);
 enum class Form { Human, Deku, Goron, Zora };
 
 // Which transformation masks the run has
@@ -81,13 +86,31 @@ struct Meta {
 // Up to `count` permanent upgrades that could be bought next, cheapest first
 std::vector<Unlock> CampStock(const Meta& meta, size_t count);
 
+// Bonuses for holding particular upgrades together. Secret ones are not listed until found.
+struct SynergyInfo {
+    const char* name;
+    const char* description;
+    Upgrade a, b;
+    bool secret;
+};
+constexpr int kSynergyCount = 4;
+const SynergyInfo& SynergyAt(int i);
+
 struct RunUpgrades {
     int stacks[static_cast<int>(Upgrade::Count)] = {};
+    int poorStreak = 0; // reward sets in a row that held nothing above Uncommon
     int Get(Upgrade u) const {
         return stacks[static_cast<int>(u)];
     }
     // Picks a random upgrade that can still be taken. False if there is none.
     bool Pick(Rng& rng, const Masks& masks, Upgrade& out) const;
+    // Up to `count` different upgrades, rarity weighted (50/30/15/5), with luck protection after two
+    // poor sets in a row. Updates poorStreak. Fewer than `count` are returned if little is left.
+    std::vector<Upgrade> PickMany(Rng& rng, const Masks& masks, int count);
+    bool SynergyActive(int i) const {
+        const SynergyInfo& s = SynergyAt(i);
+        return Get(s.a) > 0 && Get(s.b) > 0;
+    }
     bool CanTake(Upgrade u) const {
         return Get(u) < Info(u).maxStacks;
     }

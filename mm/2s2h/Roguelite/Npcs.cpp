@@ -103,6 +103,10 @@ std::vector<Wanted> WantedNpcs() {
             continue;
         }
         for (size_t o = 0; o < offers.size(); o++) {
+            // Reward pads only get their fairy once the fight is won and while the choice is open
+            if (offers[o].kind == OfferKind::Pick && (s.rooms[i] != RoomState::Cleared || s.offerTaken[i][o])) {
+                continue;
+            }
             float x = centreX(offers[o].tx), z = centreX(offers[o].tz - 1);
             switch (KeeperFor(offers[o].kind, s.offerItem[i][o])) {
                 case Keeper::GreatFairy:

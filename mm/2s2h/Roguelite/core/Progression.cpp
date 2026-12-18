@@ -34,8 +34,39 @@ const UpgradeInfo& Info(Upgrade u) {
         { "Zora Tide", "Zora kills restore half a heart", Rarity::Uncommon, 1, Form::Zora },
         { "Great Fairy's Kiss", "Every kill restores a quarter heart", Rarity::Rare, 1, Form::Human, true },
         { "Fierce Deity's Echo", "+3 attack damage as Link", Rarity::Rare, 1, Form::Human, true },
+        { "Gilded Edge", "+2 attack damage", Rarity::Rare, 2 },
+        { "Hero's Guard", "25% less damage taken", Rarity::Uncommon, 2 },
+        { "Giant's Might", "+4 attack damage", Rarity::Legendary, 1 },
+        { "Moon's Tear", "+3 hearts", Rarity::Legendary, 1 },
     };
     return table[static_cast<int>(u)];
+}
+
+const char* RarityName(Rarity r) {
+    switch (r) {
+        case Rarity::Common:
+            return "Common";
+        case Rarity::Uncommon:
+            return "Uncommon";
+        case Rarity::Rare:
+            return "Rare";
+        case Rarity::Legendary:
+            return "Legendary";
+    }
+    return "";
+}
+
+const SynergyInfo& SynergyAt(int i) {
+    static const SynergyInfo table[kSynergyCount] = {
+        { "Quick Cuts", "Razor Edge + Bunny's Favor: +2 attack damage", Upgrade::RazorEdge, Upgrade::BunnyFavor, false },
+        { "Chain Reaction", "Bomb Bag + Volatile Strikes: kills restore a quarter heart", Upgrade::BombBag,
+          Upgrade::VolatileStrikes, false },
+        { "Iron Heart", "Stone Skin + Heart Container: a further 25% less damage taken", Upgrade::StoneSkin,
+          Upgrade::HeartContainer, false },
+        { "Fairy Court", "Fairy's Blessing + Hero's Guard: +1 heart", Upgrade::FairyBlessing, Upgrade::HerosGuard,
+          true },
+    };
+    return table[i];
 }
 
 bool Meta::CanBuy(Unlock u) const {
@@ -109,25 +140,66 @@ bool Meta::FromJson(const std::string& text) {
 }
 
 bool RunUpgrades::Pick(Rng& rng, const Masks& masks, Upgrade& out) const {
-    std::vector<Upgrade> pool;
-    for (int i = 0; i < static_cast<int>(Upgrade::Count); i++) {
-        Upgrade u = static_cast<Upgrade>(i);
-        const UpgradeInfo& info = Info(u);
-        if (!CanTake(u) || info.dealOnly || !masks.Has(info.form)) {
-            continue;
-        }
-        int weight = info.rarity == Rarity::Common ? 6 : info.rarity == Rarity::Uncommon ? 3 : 1;
-        pool.insert(pool.end(), weight, u);
-    }
-    if (pool.empty()) {
+    RunUpgrades copy = *this; // a single pick (e.g. a shop) does not touch the luck counter
+    std::vector<Upgrade> one = copy.PickMany(rng, masks, 1);
+    if (one.empty()) {
         return false;
     }
-    out = pool[rng.Range(0, static_cast<int>(pool.size()) - 1)];
+    out = one[0];
     return true;
 }
 
+std::vector<Upgrade> RunUpgrades::PickMany(Rng& rng, const Masks& masks, int count) {
+    // Weights for Common, Uncommon, Rare, Legendary
+    int w[4] = { 50, 30, 15, 5 };
+    if (poorStreak >= 2) {
+        w[0] = 35, w[1] = 30, w[2] = 25, w[3] = 10;
+    }
+    std::vector<Upgrade> chosen;
+    for (int n = 0; n < count; n++) {
+        std::vector<Upgrade> tier[4];
+        for (int i = 0; i < static_cast<int>(Upgrade::Count); i++) {
+            Upgrade u = static_cast<Upgrade>(i);
+            const UpgradeInfo& info = Info(u);
+            if (!CanTake(u) || info.dealOnly || !masks.Has(info.form) ||
+                std::find(chosen.begin(), chosen.end(), u) != chosen.end()) {
+                continue;
+            }
+            tier[static_cast<int>(info.rarity)].push_back(u);
+        }
+        int total = 0;
+        for (int t = 0; t < 4; t++) {
+            total += tier[t].empty() ? 0 : w[t];
+        }
+        if (total == 0) {
+            break;
+        }
+        int roll = rng.Range(1, total);
+        for (int t = 0; t < 4; t++) {
+            if (tier[t].empty()) {
+                continue;
+            }
+            if (roll <= w[t]) {
+                chosen.push_back(tier[t][rng.Range(0, static_cast<int>(tier[t].size()) - 1)]);
+                break;
+            }
+            roll -= w[t];
+        }
+    }
+    bool good = false;
+    for (Upgrade u : chosen) {
+        good |= Info(u).rarity >= Rarity::Rare;
+    }
+    poorStreak = good ? 0 : poorStreak + 1;
+    return chosen;
+}
+
 int RunUpgrades::DamageBonus(Form form) const {
-    int bonus = Get(Upgrade::RazorEdge) + 2 * Get(Upgrade::CursedHeart);
+    int bonus = Get(Upgrade::RazorEdge) + 2 * Get(Upgrade::CursedHeart) + 2 * Get(Upgrade::GildedEdge) +
+                4 * Get(Upgrade::GiantsMight);
+    if (SynergyActive(0)) {
+        bonus += 2;
+    }
     if (form == Form::Goron) {
         bonus += 3 * Get(Upgrade::GoronFury);
     }
@@ -141,6 +213,9 @@ KillEffect RunUpgrades::OnKill(Form form) const {
     KillEffect e;
     e.explode = Get(Upgrade::VolatileStrikes) > 0;
     e.heal = 4 * Get(Upgrade::FairysKiss);
+    if (SynergyActive(1)) {
+        e.heal += 4;
+    }
     if (form == Form::Zora) {
         e.heal += 8 * Get(Upgrade::ZoraTide);
     }
@@ -160,6 +235,10 @@ int RunUpgrades::AdjustDamageTaken(int healthChange) const {
     }
     if (Get(Upgrade::StoneSkin)) {
         hurt /= 2;
+    }
+    hurt -= hurt / 4 * Get(Upgrade::HerosGuard);
+    if (SynergyActive(2)) {
+        hurt -= hurt / 4;
     }
     return hurt > 0 ? -hurt : -1;
 }
