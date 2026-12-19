@@ -5,6 +5,7 @@
 #include "Npcs.h"
 #include "core/Textures.h"
 #include "core/Chest.h"
+#include "core/MaskPerks.h"
 
 #include "2s2h/GameInteractor/GameInteractor.h"
 #include "2s2h/BenGui/Notification.h"
@@ -67,6 +68,7 @@ struct Requests {
 
 int hazardTimer = 0;
 int victoryTimer = 0;
+int sceneLeavingFrames = 0;
 bool sceneLeaving = false; // a scene change has been requested; the old scene is only fading out
 bool pendingLoadout = false;
 bool pendingMusic = false;
@@ -790,13 +792,39 @@ void ApplyUpgrade(PlayState* play, Upgrade got) {
     Log("ApplyUpgrade done");
 }
 
+// ---- mask perks ---------------------------------------------------------------------------------
+
+int WornMaskIndex() {
+    switch (gSaveContext.save.equippedMask) {
+        case PLAYER_MASK_BUNNY: return 0;
+        case PLAYER_MASK_KEATON: return 1;
+        case PLAYER_MASK_GARO: return 2;
+        case PLAYER_MASK_CAPTAIN: return 3;
+        case PLAYER_MASK_STONE: return 4;
+        case PLAYER_MASK_BLAST: return 5;
+        case PLAYER_MASK_BREMEN: return 6;
+        case PLAYER_MASK_TRUTH: return 7;
+        case PLAYER_MASK_GREAT_FAIRY: return 8;
+        case PLAYER_MASK_GIBDO: return 9;
+        case PLAYER_MASK_DON_GERO: return 10;
+        case PLAYER_MASK_SCENTS: return 11;
+        case PLAYER_MASK_ROMANI: return 12;
+        case PLAYER_MASK_POSTMAN: return 13;
+        default: return -1;
+    }
+}
+
+const MaskPerk& WornPerk() {
+    return PerkForMask(WornMaskIndex());
+}
+
 void GrantReward(PlayState* play, int room) {
     const RoomContent& content = session.dungeon.content[room];
     switch (content.reward) {
         case Reward::None:
             break;
         case Reward::Rupees:
-            Rupees_ChangeBy(content.amount);
+            Rupees_ChangeBy(content.amount + content.amount * WornPerk().rupeeRewardPct / 100);
             break;
         case Reward::Heal:
             Health_ChangeBy(play, 0x140);
@@ -871,8 +899,6 @@ int ChestItemFor(const ChestRoll& roll) {
             return GI_RECOVERY_HEART;
         case ChestLoot::MagicJar:
             return GI_MAGIC_JAR_BIG;
-        case ChestLoot::Rupees:
-            return GI_RUPEE_RED;
         case ChestLoot::Nuts:
             return GI_DEKU_NUTS_10;
         case ChestLoot::Sticks:
@@ -898,7 +924,7 @@ void MaybeSpawnChest(PlayState* play, int room) {
             state.ownedMasks |= 1u << i;
         }
     }
-    ChestRoll roll = RollChest(session.dungeon.seed, room, state, elite);
+    ChestRoll roll = RollChest(session.dungeon.seed, room, state, elite, WornPerk().chestBonusPct);
     if (!roll.spawn) {
         return;
     }
@@ -930,6 +956,12 @@ void ClearRoom(PlayState* play, int room) {
     SetDoors(room, true);
     GrantReward(play, room);
     MaybeSpawnChest(play, room);
+    if (WornPerk().clearHeal) {
+        Health_ChangeBy(play, WornPerk().clearHeal);
+    }
+    if (WornPerk().clearMagic) {
+        Magic_Add(play, WornPerk().clearMagic);
+    }
     if (session.dungeon.layout.rooms[room].kind == RoomKind::Key) {
         Notify("You found the boss key.");
         OpenGates(GateKind::Key);
@@ -1144,9 +1176,10 @@ void UseOffer(PlayState* play, int room, size_t index, bool buy) {
             break;
         }
     }
-    std::string price = offer.heartPrice ? "costs 1 heart container" : std::to_string(offer.price) + " rupees";
+    int cost = offer.kind == OfferKind::Unlock ? offer.price : DiscountedPrice(offer.price, WornPerk());
+    std::string price = offer.heartPrice ? "costs 1 heart container" : std::to_string(cost) + " rupees";
     bool affordable = offer.heartPrice ? data.healthCapacity >= 0x20
-                                       : data.rupees + gSaveContext.rupeeAccumulator >= offer.price;
+                                       : data.rupees + gSaveContext.rupeeAccumulator >= cost;
     if (offer.kind == OfferKind::Pick) {
         price = "free, choose one of three";
     }
@@ -1187,7 +1220,7 @@ void UseOffer(PlayState* play, int room, size_t index, bool buy) {
         data.healthCapacity -= 0x10;
         data.health = std::min<s16>(data.health, data.healthCapacity);
     } else {
-        Rupees_ChangeBy(-offer.price);
+        Rupees_ChangeBy(-cost);
     }
     if (offer.kind == OfferKind::Heal) {
         Health_ChangeBy(play, 0x140);
@@ -1216,7 +1249,7 @@ void UpdatePads(PlayState* play, const Tile* tile) {
     const auto& offers = session.dungeon.content[room].offers; // UseOffer may restock it
     for (size_t i = 0; i < offers.size(); i++) {
         bool ready = offers[i].kind != OfferKind::Pick || session.rooms[room] == RoomState::Cleared;
-        if (ready && offers[i].tx == tx && offers[i].tz == tz && !session.offerTaken[room][i]) {
+        if (ready && offers[i].tx == tx && offers[i].tz + 1 == tz && !session.offerTaken[room][i]) {
             bool buy = CHECK_BTN_ALL(play->state.input[0].press.button, BTN_A) &&
                        fabsf(player->actor.speed) < 1.0f;
             UseOffer(play, room, i, buy);
@@ -1231,6 +1264,9 @@ void ApplyKills(PlayState* play) {
     kills.swap(session.pendingKills);
     for (const Vec3& at : kills) {
         KillEffect effect = session.upgrades.OnKill(CurrentForm());
+        if (WornPerk().rupeesPerKill) {
+            Rupees_ChangeBy(WornPerk().rupeesPerKill);
+        }
         if (effect.heal) {
             Health_ChangeBy(play, effect.heal);
         }
@@ -1350,14 +1386,25 @@ void OnFrame() {
     // Once a scene change is under way the old scene only fades out: run no more game logic in it,
     // or it would fight, warp or restart again on every one of those frames
     if (sceneLeaving) {
+        // Safety net: a scene change that never reached a new scene must not freeze the run logic for good
+        if (++sceneLeavingFrames > 600) {
+            Log("sceneLeaving watchdog released");
+            sceneLeaving = false;
+        }
         return;
     }
+    sceneLeavingFrames = 0;
     // Death: end the run once Link has fallen. A bottled fairy revives him first, as usual.
-    if (play->gameOverCtx.state == GAMEOVER_DEATH_FADE_OUT) {
+    // Every state from the fade-out up to the fairy revival counts: the game moves on from the fade-out
+    // as soon as the jingle is over, and by then the vanilla reload of this floor would already be on its way.
+    if (play->gameOverCtx.state >= GAMEOVER_DEATH_FADE_OUT && play->gameOverCtx.state < GAMEOVER_REVIVE_START) {
         // Like vanilla, let the game-over jingle finish first
-        if (AudioSeq_GetActiveSeqId(SEQ_PLAYER_FANFARE) == NA_BGM_GAME_OVER) {
+        if (play->gameOverCtx.state == GAMEOVER_DEATH_FADE_OUT &&
+            AudioSeq_GetActiveSeqId(SEQ_PLAYER_FANFARE) == NA_BGM_GAME_OVER) {
             return;
         }
+        Log("Death detected, game over state " + std::to_string(play->gameOverCtx.state) + " floor " +
+            std::to_string(session.floor));
         if (session.newGame) {
             RestartNewGame(play, RandomSeed(), "You fell. A new run begins.");
         } else {
@@ -1421,6 +1468,20 @@ void OnFrame() {
     }
     SweepBeaten();
     ApplyKills(play);
+    // Slow regeneration from some masks
+    static int perkTicks = 0;
+    if (++perkTicks >= 60) {
+        perkTicks = 0;
+        static int seconds = 0;
+        seconds++;
+        const MaskPerk& perk = WornPerk();
+        if (perk.healthEverySeconds && seconds % perk.healthEverySeconds == 0) {
+            Health_ChangeBy(play, 4);
+        }
+        if (perk.magicEverySeconds && seconds % perk.magicEverySeconds == 0) {
+            Magic_Add(play, 6);
+        }
+    }
     UpdateDungeon(play);
     if (session.active && session.fightingRoom >= 0 && session.enemies.empty()) {
         ClearRoom(play, session.fightingRoom);
@@ -1506,7 +1567,7 @@ void RegisterRoguelite() {
             wakeFrames.erase(it);
             return;
         }
-        if (actor->xzDistToPlayer > 90.0f) {
+        if (!WornPerk().calmEnemies && actor->xzDistToPlayer > 90.0f) {
             actor->xzDistToPlayer = 90.0f;
             actor->xyzDistToPlayerSq = SQ(actor->xzDistToPlayer) + SQ(actor->playerHeightRel);
         }
@@ -1634,6 +1695,10 @@ extern "C" void Roguelite_OverrideSceneSetup(PlayState* play) {
     entranceEntry.params = PLAYER_PARAMS(0xFF, PLAYER_START_MODE_D);
     play->linkActorEntry = &entranceEntry;
     play->transitionActors.count = 0;
+}
+
+extern "C" int Roguelite_WornMask(void) {
+    return Roguelite::WornMaskIndex();
 }
 
 extern "C" int Roguelite_IsRunActive(void) {

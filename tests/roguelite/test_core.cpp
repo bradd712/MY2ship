@@ -2,6 +2,7 @@
 #include "Dungeon.h"
 #include "Progression.h"
 #include "Chest.h"
+#include "MaskPerks.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -225,6 +226,42 @@ int main(int argc, char** argv) {
             }
         }
         CHECK(RollChest(sd, 3, ChestState{}, true).spawn);
+    }
+
+    // Counters: every offer is used from the floor tile in front of it, and shops and fountains are compact
+    for (int sd = 0; sd < 300; sd++) {
+        Dungeon d = Generate(sd, Region::Snowhead);
+        for (size_t i = 0; i < d.layout.rooms.size(); i++) {
+            const Room& r = d.layout.rooms[i];
+            if (r.kind == RoomKind::Shop || r.kind == RoomKind::Deal || r.kind == RoomKind::Rest) {
+                CHECK(r.halfW == 2 && r.halfD == 2);
+            }
+            for (const Offer& o : d.content[i].offers) {
+                const Tile& front = d.geometry.At(o.tx, o.tz + 1);
+                CHECK(front.room == static_cast<int16_t>(i) && front.type == TileType::Floor && !front.pillar);
+                CHECK(d.geometry.At(o.tx, o.tz).pillar);
+            }
+            if (r.kind == RoomKind::Rest && !r.camp) {
+                CHECK(d.geometry.At(CentreTile(r.gx), CentreTile(r.gz)).pillar); // the basin
+            }
+        }
+    }
+
+    // Mask perks and a chest pool without rupees
+    {
+        int withPerk = 0;
+        for (int m = 0; m < kChestMasks; m++) {
+            withPerk += PerkForMask(m).description[0] != 0;
+        }
+        CHECK(withPerk == 10);
+        CHECK(PerkForMask(1).rupeesPerKill == 3 && DiscountedPrice(40, PerkForMask(2)) == 30);
+        CHECK(PerkForMask(-1).description[0] == 0 && PerkForMask(99).description[0] == 0);
+        ChestState none;
+        int bonusHits = 0;
+        for (int room = 0; room < 20000; room++) {
+            bonusHits += RollChest(5, room, none, false, 15).spawn;
+        }
+        CHECK(bonusHits > 20000 * 37 / 100 && bonusHits < 20000 * 43 / 100); // 25% + 15%
     }
 
     // Chests: roughly 25% of rooms, deterministic, never hand out unusable or duplicate items

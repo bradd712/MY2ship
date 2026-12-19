@@ -182,3 +182,18 @@ Upstream files changed (a few lines each):
   you the hookshot).
 - Chests: the contents were being overwritten before the chest had finished setting itself up, so every chest
   held a heart. Contents are now set at the right moment.
+
+## Counters, fountain rooms, mask perks, death
+
+- Offers are now shop counters with their wares on top (instead of coloured floor pads). Stand on the mat in
+  front of a counter and press A. Treasure rooms use the same counters for their three rewards.
+- Fairy rooms are compact 5x5 fountain rooms: marble, a stone basin of water in the middle, corner pillars
+  and a Great Fairy floating above. (Reusing the original game's fountain scene would need in-game testing
+  of its event flags and the way back into the dungeon; it was left out on purpose.)
+- Chests no longer hold rupees. Masks found in chests now do something when worn (core/MaskPerks.h):
+  Keaton +3 rupees per kill, Garo 25% cheaper shops, Captain's Hat refills magic on a room clear, Stone Mask
+  stops enemies being hurried awake, Bremen restores a quarter heart per room, Mask of Truth reveals the whole
+  map, Great Fairy's Mask regenerates magic, Mask of Scents +15% chest chance, Romani's Mask regenerates
+  health, Postman's Hat pays 50% more rupees from room rewards. The active perk shows on the run HUD.
+- Death: every game-over state after the fade-out now starts a fresh run (before, if the jingle was already
+  over, the game's own reload of the same floor won the race, which looked like only the floor resetting).

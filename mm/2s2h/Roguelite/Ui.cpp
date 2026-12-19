@@ -1,6 +1,8 @@
 // Menu page (Enhancements > Roguelite) and the in-dungeon status window.
 #include "Ui.h"
 #include "Session.h"
+#include "Roguelite.h"
+#include "core/MaskPerks.h"
 #include "2s2h/BenGui/BenMenu.h"
 #include "2s2h/ShipInit.hpp"
 #include <imgui.h>
@@ -35,7 +37,8 @@ void DrawMap(const Session& s, float cell) {
                           IM_COL32(150, 150, 150, 255), 3.0f);
         }
     }
-    bool lens = s.upgrades.Get(Upgrade::LensOfTruth) > 0;
+    const MaskPerk& worn = PerkForMask(Roguelite_WornMask());
+    bool lens = s.upgrades.Get(Upgrade::LensOfTruth) > 0 || worn.revealMap;
     for (size_t i = 0; lens && i < s.rooms.size(); i++) {
         known[i] = true; // the Lens of Truth shows every room
     }
@@ -199,6 +202,9 @@ void HudWindow::Draw() {
             ImGui::Text("Time Shards: %d", GetMeta().timeShards);
         }
         ImGui::Text("%s", days[s.day]);
+        if (const MaskPerk& perk = PerkForMask(Roguelite_WornMask()); perk.description[0]) {
+            ImGui::TextColored(ImVec4(0.6f, 0.9f, 1.0f, 1.0f), "%s", perk.description);
+        }
         for (int i = 0; i < kSynergyCount; i++) {
             if (s.synergiesFound & (1u << i)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), "Synergy: %s", SynergyAt(i).name);

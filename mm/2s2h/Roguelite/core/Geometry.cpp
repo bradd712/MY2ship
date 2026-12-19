@@ -276,7 +276,7 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
             }
             if (t.room >= 0) {
                 for (const Offer& offer : OffersFor(layout.rooms[t.room])) {
-                    if (offer.tx == tx && offer.tz == tz) {
+                    if (offer.tx == tx && offer.tz + 1 == tz) { // the mat in front of the counter
                         c = pal.pad;
                     }
                 }
@@ -301,6 +301,19 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
         }
     }
 
+    // An upright box standing on a tile, `inset` units in from the tile edges
+    auto box = [&](int tx, int tz, int inset, int y, int h, Color low, Color high, Color top) {
+        int bx0 = TileWorld(tx) + inset, bx1 = TileWorld(tx + 1) - inset;
+        int bz0 = TileWorld(tz) + inset, bz1 = TileWorld(tz + 1) - inset;
+        mb.Wall(bx1, y, bz0, bx0, y, bz0, h, low, high); // faces -z
+        mb.Wall(bx0, y, bz1, bx1, y, bz1, h, low, high); // faces +z
+        mb.Wall(bx0, y, bz0, bx0, y, bz1, h, low, high); // faces -x
+        mb.Wall(bx1, y, bz1, bx1, y, bz0, h, low, high); // faces +x
+        int yt = y + h;
+        mb.Quad(mb.Vert(bx0, yt, bz0, top), mb.Vert(bx0, yt, bz1, top), mb.Vert(bx1, yt, bz1, top),
+                mb.Vert(bx1, yt, bz0, top), true, TileType::Floor);
+    };
+
     // Pillars in the corners of dressed rooms. They only ever stand on plain floor in a corner tile, which
     // is never a doorway, a pad, a keeper or an enemy spot.
     for (size_t i = 0; i < layout.rooms.size(); i++) {
@@ -321,19 +334,63 @@ Geometry GenerateGeometry(const Layout& layout, uint32_t seed, Region region) {
                     continue;
                 }
                 t.pillar = true;
-                int bx0 = TileWorld(tx) + 40, bx1 = TileWorld(tx + 1) - 40;
-                int bz0 = TileWorld(tz) + 40, bz1 = TileWorld(tz + 1) - 40;
-                int y = t.h[0], h = kWallHeight - 40;
-                mb.Wall(bx1, y, bz0, bx0, y, bz0, h, style.pillarLow, style.pillarHigh); // faces -z
-                mb.Wall(bx0, y, bz1, bx1, y, bz1, h, style.pillarLow, style.pillarHigh); // faces +z
-                mb.Wall(bx0, y, bz0, bx0, y, bz1, h, style.pillarLow, style.pillarHigh); // faces -x
-                mb.Wall(bx1, y, bz1, bx1, y, bz0, h, style.pillarLow, style.pillarHigh); // faces +x
-                int top = y + h;
-                mb.Quad(mb.Vert(bx0, top, bz0, style.pillarHigh), mb.Vert(bx0, top, bz1, style.pillarHigh),
-                        mb.Vert(bx1, top, bz1, style.pillarHigh), mb.Vert(bx1, top, bz0, style.pillarHigh), true,
-                        TileType::Floor);
+                box(tx, tz, 40, t.h[0], kWallHeight - 40, style.pillarLow, style.pillarHigh, style.pillarHigh);
             }
         }
+    }
+
+    // Shop counters with their wares on top: one at every offer. The offer is used from the tile in front.
+    for (size_t i = 0; i < layout.rooms.size(); i++) {
+        const Room& r = layout.rooms[i];
+        RoomStyle style = StyleFor(r, static_cast<int>(i), pal);
+        for (const Offer& offer : OffersFor(r)) {
+            Tile& t = g.At(offer.tx, offer.tz);
+            if (t.room != static_cast<int16_t>(i) || t.type != TileType::Floor) {
+                continue;
+            }
+            t.pillar = true;
+            Color ware{ 220, 190, 60 };
+            switch (offer.kind) {
+                case OfferKind::Heal:
+                    ware = { 210, 40, 50 };
+                    break;
+                case OfferKind::Bombs:
+                    ware = { 60, 60, 70 };
+                    break;
+                case OfferKind::Pick:
+                    ware = { 90, 210, 230 };
+                    break;
+                case OfferKind::Unlock:
+                    ware = { 170, 100, 230 };
+                    break;
+                case OfferKind::FairyDeal:
+                    ware = { 240, 140, 200 };
+                    break;
+                case OfferKind::SalesmanDeal:
+                    ware = { 230, 170, 30 };
+                    break;
+                default:
+                    break;
+            }
+            int counterH = 70;
+            box(offer.tx, offer.tz, 24, t.h[0], counterH, style.pillarLow, style.pillarHigh, style.carpet);
+            box(offer.tx, offer.tz, 62, t.h[0] + counterH, 44, ware, ware, ware);
+        }
+    }
+
+    // The fountain in a fairy room: a stone basin of water in the middle
+    for (size_t i = 0; i < layout.rooms.size(); i++) {
+        const Room& r = layout.rooms[i];
+        if (r.kind != RoomKind::Rest || r.camp) {
+            continue;
+        }
+        int tx = CentreTile(r.gx), tz = CentreTile(r.gz);
+        Tile& t = g.At(tx, tz);
+        if (t.room != static_cast<int16_t>(i) || t.type != TileType::Floor) {
+            continue;
+        }
+        t.pillar = true;
+        box(tx, tz, 20, t.h[0], 60, { 190, 180, 205 }, { 235, 230, 245 }, { 70, 170, 235 });
     }
 
     // Gates and doors: a double sided wall across the corridor

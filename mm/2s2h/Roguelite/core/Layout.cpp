@@ -126,6 +126,10 @@ Layout GenerateLayout(uint32_t seed, Region region) {
                 r.halfW = r.halfD = 2; // snug: exactly wide enough for the three pads
                 r.shape = 0;
             }
+            if (r.kind == RoomKind::Rest) {
+                r.halfW = r.halfD = 2; // a mini fountain room
+                r.shape = 0;
+            }
             if (r.kind == RoomKind::Treasure) {
                 r.halfW = 3; // room for the pads
                 r.shape = 0;

@@ -96,7 +96,7 @@ std::vector<Wanted> WantedNpcs() {
         if (room.kind == RoomKind::Rest) { // a Great Fairy floats over every fairy fountain
             float cx = static_cast<float>(TileWorld(CentreTile(room.gx)) + kTileUnits / 2);
             float cz = static_cast<float>(TileWorld(CentreTile(room.gz)) + kTileUnits / 2);
-            wanted.push_back({ Model::GreatFairy, { cx, static_cast<float>(room.height) + 60.0f, cz }, 1.1f });
+            wanted.push_back({ Model::GreatFairy, { cx, static_cast<float>(room.height) + 150.0f, cz }, 1.1f });
             continue;
         }
         if (offers.empty()) {

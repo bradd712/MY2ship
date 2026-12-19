@@ -16,7 +16,6 @@ enum class ChestLoot {
     Hookshot,
     Heart,
     MagicJar,
-    Rupees,
     Nuts,
     Sticks,
 };
@@ -26,7 +25,7 @@ constexpr int kChestMasks = 14;
 
 struct ChestRoll {
     bool spawn = false;
-    ChestLoot loot = ChestLoot::Rupees;
+    ChestLoot loot = ChestLoot::Heart;
     int mask = 0; // 0..kChestMasks-1 when loot is Mask
 };
 
@@ -39,10 +38,10 @@ struct ChestState {
 
 // Deterministic per (seed, room): the same dungeon always has chests in the same rooms.
 // `guaranteed` (elite rooms) always leaves a chest and favours masks and weapons.
-inline ChestRoll RollChest(unsigned seed, int room, const ChestState& s, bool guaranteed = false) {
+inline ChestRoll RollChest(unsigned seed, int room, const ChestState& s, bool guaranteed = false, int bonusPct = 0) {
     ChestRoll r;
     Rng rng = Rng::Stream(seed, 6, static_cast<unsigned>(room));
-    if (!rng.Chance(kChestPercent) && !guaranteed) {
+    if (!rng.Chance(kChestPercent + bonusPct) && !guaranteed) {
         return r;
     }
     r.spawn = true;
@@ -72,8 +71,8 @@ inline ChestRoll RollChest(unsigned seed, int room, const ChestState& s, bool gu
         r.loot = !s.hasBow ? ChestLoot::Bow : (!s.hasHookshot && rng.Chance(40)) ? ChestLoot::Hookshot : ChestLoot::Arrows;
     } else {
         static const ChestLoot consumables[] = { ChestLoot::Heart,  ChestLoot::Heart, ChestLoot::Heart,
-                                                 ChestLoot::MagicJar, ChestLoot::Rupees, ChestLoot::Rupees,
-                                                 ChestLoot::Nuts,   ChestLoot::Sticks };
+                                                 ChestLoot::MagicJar, ChestLoot::MagicJar, ChestLoot::Nuts,
+                                                 ChestLoot::Nuts,     ChestLoot::Sticks };
         r.loot = consumables[rng.Range(0, 7)];
     }
     return r;
